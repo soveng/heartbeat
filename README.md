@@ -106,7 +106,8 @@ GitHub Actions repo secrets:
 Create an Appwrite Sites project linked to `soveng/heartbeat`:
 
 - Production branch: `master`
-- Framework/rendering: static site
+- Framework: React. If Appwrite offers Vite, choose Vite instead. Do not choose
+  a server-side framework preset.
 - Install command:
 
   ```bash
@@ -130,6 +131,15 @@ Verification commands:
 ```bash
 HOSTED_BASE_URL=https://<appwrite-generated-domain> bun run hosted:smoke
 HOSTED_BASE_URL=https://heartbeat.sovereignengineering.io bun run hosted:smoke
+```
+
+Appwrite's default CDN currently serves `Cache-Control: public, max-age=0,
+must-revalidate` and does not provide custom CSP, referrer, frame, or
+permissions headers. To test a hardened provider or a Cloudflare-fronted
+production domain, run:
+
+```bash
+bun run hosted:smoke https://heartbeat.sovereignengineering.io --strict-headers
 ```
 
 Cutover checklist:

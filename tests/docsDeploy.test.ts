@@ -12,6 +12,8 @@ describe('deployment docs', () => {
     expect(readme).toContain('APPWRITE_PROJECT_ID');
     expect(readme).toContain('APPWRITE_SITE_ID');
     expect(readme).toContain('APPWRITE_API_KEY');
+    expect(readme).toContain('Framework: React');
+    expect(readme).toContain('--strict-headers');
     expect(readme).toContain('bun run deploy-build');
     expect(readme).toContain('bun run hosted:smoke');
     expect(readme).toContain('dist');

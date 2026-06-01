@@ -15,9 +15,12 @@ type SmokeResponse = {
 };
 
 const REQUIRED_ROOT_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+};
+
+const STRICT_ROOT_HEADERS: Record<string, string> = {
   'content-security-policy': "default-src 'self'",
   'referrer-policy': 'strict-origin-when-cross-origin',
-  'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'permissions-policy': 'camera=()',
 };
@@ -25,8 +28,16 @@ const REQUIRED_ROOT_HEADERS: Record<string, string> = {
 const EVENTS_CACHE_HEADER = 'max-age=0';
 const ASSET_CACHE_HEADER = 'max-age=31536000';
 
+function strictHeaders(): boolean {
+  return (
+    process.argv.includes('--strict-headers') || process.env.HOSTED_SMOKE_STRICT_HEADERS === '1'
+  );
+}
+
 function baseUrl(): URL {
-  const raw = process.argv[2] ?? process.env.HOSTED_BASE_URL;
+  const raw =
+    process.argv.find((arg, index) => index > 1 && !arg.startsWith('--')) ??
+    process.env.HOSTED_BASE_URL;
   if (!raw) {
     throw new Error('Provide HOSTED_BASE_URL or pass the hosted base URL as the first argument.');
   }
@@ -124,6 +135,11 @@ async function checkRoot(base: URL): Promise<{ html: string; checks: CheckResult
   for (const [header, expected] of Object.entries(REQUIRED_ROOT_HEADERS)) {
     checks.push(expectHeader(res, header, expected));
   }
+  if (strictHeaders()) {
+    for (const [header, expected] of Object.entries(STRICT_ROOT_HEADERS)) {
+      checks.push(expectHeader(res, header, expected));
+    }
+  }
   return { html, checks };
 }
 
@@ -159,7 +175,16 @@ async function checkAsset(base: URL, html: string): Promise<CheckResult[]> {
     return [{ label: 'discover built asset URL', ok: false, detail: 'no /assets/ URL in HTML' }];
   }
   const res = await fetchOk(at(base, assetPath));
-  return [expectHeader(res, 'cache-control', ASSET_CACHE_HEADER)];
+  if (strictHeaders()) {
+    return [expectHeader(res, 'cache-control', ASSET_CACHE_HEADER)];
+  }
+  return [
+    {
+      label: 'built asset loads',
+      ok: res.status >= 200 && res.status < 300,
+      detail: assetPath,
+    },
+  ];
 }
 
 function print(checks: CheckResult[]): boolean {
