@@ -77,7 +77,7 @@ Knobs for the activity window and per-repo page sizes live at the top of
 
 ## Deploy
 
-Appwrite is the canonical hosted deployment path for this fork.
+Cloudflare Pages is the canonical hosted deployment path for this fork.
 
 Built with Bun. Deployment builds must run the GitHub fetcher before `vite build`
 because `public/data/events.json` is generated and intentionally ignored by git.
@@ -89,63 +89,71 @@ Local env:
 - `SOVENG_PROJECTS_JSON`: optional explicit project catalog path or URL.
 - `HOSTED_BASE_URL`: optional base URL for `bun run hosted:smoke`.
 
-Appwrite site env:
+Cloudflare Pages env:
 
 - `GITHUB_TOKEN`: read-only GitHub token used by `bun run fetch`.
 - `SOVENG_PROJECTS_JSON`: optional explicit project catalog path or URL.
+- `BUN_VERSION`: `1.3.3`.
+- `SKIP_DEPENDENCY_INSTALL`: `1`.
 
 GitHub Actions repo secrets:
 
-- `APPWRITE_ENDPOINT`: Appwrite endpoint including `/v1`, for example `https://<REGION>.cloud.appwrite.io/v1`.
-- `APPWRITE_PROJECT_ID`: Appwrite project id.
-- `APPWRITE_SITE_ID`: Appwrite site id.
-- `APPWRITE_API_KEY`: Appwrite API key scoped to create and read site deployments.
+- `CLOUDFLARE_PAGES_DEPLOY_HOOK_URL`: Cloudflare Pages deploy hook URL
+  configured for the `master` branch.
 
-### Appwrite
+### Cloudflare Pages
 
-Create an Appwrite Sites project linked to `soveng/heartbeat`:
+Create a Cloudflare Pages project linked to `soveng/heartbeat`:
 
 - Production branch: `master`
-- Framework: React. If Appwrite offers Vite, choose Vite instead. Do not choose
-  a server-side framework preset.
-- Install command:
-
-  ```bash
-  curl -fsSL https://bun.com/install | bash -s "bun-v1.3.3" && export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && bun --version && bun install --frozen-lockfile
-  ```
-
+- Framework preset: React (Vite). If only React is offered, choose React. Do
+  not choose a server-side framework preset.
 - Build command:
 
   ```bash
-  export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && bun run deploy-build
+  bun install --frozen-lockfile && bun run deploy-build
   ```
 
 - Output directory: `dist`
+- Root directory: repository root
 
 Scheduled refreshes are handled by `.github/workflows/refresh.yml`. The workflow
-uses the Appwrite VCS deployment API every 6 hours to rebuild `master` and
-activate the new deployment when it becomes ready.
+uses a Cloudflare Pages deploy hook every 6 hours to rebuild `master`. Store the
+hook URL in the GitHub Actions secret named
+`CLOUDFLARE_PAGES_DEPLOY_HOOK_URL`.
 
 Verification commands:
 
 ```bash
-HOSTED_BASE_URL=https://<appwrite-generated-domain> bun run hosted:smoke
-HOSTED_BASE_URL=https://heartbeat.sovereignengineering.io bun run hosted:smoke
+HOSTED_BASE_URL=https://<cloudflare-pages-domain> bun run hosted:smoke --strict-headers
+HOSTED_BASE_URL=https://heartbeat.sovereignengineering.io bun run hosted:smoke --strict-headers
 ```
 
-Appwrite's default CDN currently serves `Cache-Control: public, max-age=0,
-must-revalidate` and does not provide custom CSP, referrer, frame, or
-permissions headers. To test a hardened provider or a Cloudflare-fronted
-production domain, run:
+Cloudflare Pages reads `public/_headers` during deployment. The active headers
+set CSP, referrer, frame, permissions, MIME-sniffing, and cache policy. Hashed
+Vite assets are immutable for one year; `events.json` and HTML revalidate.
+
+Create a deploy hook in Cloudflare Pages under Settings > Builds > Deploy
+Hooks:
+
+- Name: `heartbeat-master-refresh`
+- Branch to build: `master`
+
+Custom domain cutover:
+
+1. Deploy and verify the Cloudflare Pages generated domain.
+2. Add custom domain `heartbeat.sovereignengineering.io` in Cloudflare Pages.
+3. Point DNS CNAME `heartbeat` to the generated `<project>.pages.dev` target
+   shown by Cloudflare.
+4. If CAA blocks certificate issuance, add these CAA values at the apex:
+   `issue "letsencrypt.org"`, `issue "pki.goog; cansignhttpexchanges=yes"`,
+   `issue "ssl.com"`, `issuewild "letsencrypt.org"`,
+   `issuewild "pki.goog; cansignhttpexchanges=yes"`, and
+   `issuewild "ssl.com"`.
+5. Run the strict custom-domain smoke check:
 
 ```bash
 bun run hosted:smoke https://heartbeat.sovereignengineering.io --strict-headers
 ```
 
-Cutover checklist:
-
-1. Deploy and verify the Appwrite generated domain.
-2. Add custom domain `heartbeat.sovereignengineering.io` in Appwrite.
-3. Point DNS as requested by Appwrite.
-4. Run the custom-domain smoke check above.
-5. Keep the previous hosting provider available for 24 hours as rollback.
+6. Keep the previous hosting provider available for 24 hours as rollback.
