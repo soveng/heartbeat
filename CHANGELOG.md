@@ -16,9 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added grouped filters for SEC cohorts and the public `soveng` GitHub org.
 - Switched the fork to Bun-only install, test, build, fetch, and deployment
   commands.
-- Made Appwrite the canonical hosted deployment provider and moved legacy
+- Made Cloudflare Pages the canonical hosted deployment provider and moved legacy
   deployment-provider config out of the active branch.
-- Switched scheduled refreshes to the Appwrite VCS deployment API.
+- Switched scheduled refreshes to a Cloudflare Pages deploy hook.
 - Kept search URLs compact by deriving matches from `?q=` instead of serializing
   every query-matched repo into `?repos=`.
 
@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial timeline row cap with a show-more control for large event feeds.
 - Hosted deployment smoke checks for the generated activity feed, OpenGraph
   image, and security/cache headers.
+- Cloudflare Pages `_headers` config for CSP, referrer, frame, permissions,
+  MIME-sniffing, and cache policy.
 
 ### Documentation
 
