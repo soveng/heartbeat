@@ -194,9 +194,9 @@ export function App() {
           </>
         )}
       </header>
-      <main id="results" ref={resultsRef} tabIndex={-1}>
+      <main id="results" aria-label="Activity" ref={resultsRef} tabIndex={-1} className="relative">
         {snapshot.status === 'loading' && (
-          <p role="status" className="p-6 text-muted">
+          <p role="status" className="absolute inset-x-0 top-0 p-6 text-muted">
             Loading activity…
           </p>
         )}
