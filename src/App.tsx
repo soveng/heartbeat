@@ -90,9 +90,14 @@ export function App() {
     () => resolveRepoSelection(filters.repos, repoNamesIndex),
     [filters.repos, repoNamesIndex],
   );
+  // Preserve the match set when a query edit finds the same repositories.
+  const matchingRepoKey = useMemo(() => {
+    const matches = matchRepoNames(repoNamesIndex, groupRepos, query);
+    return matches && JSON.stringify([...matches].sort());
+  }, [repoNamesIndex, groupRepos, query]);
   const matchingRepos = useMemo(
-    () => matchRepoNames(repoNamesIndex, groupRepos, query),
-    [repoNamesIndex, groupRepos, query],
+    () => (matchingRepoKey === null ? null : new Set<string>(JSON.parse(matchingRepoKey))),
+    [matchingRepoKey],
   );
   const repoChips = useMemo(
     () => data?.repos.filter((repo) => !matchingRepos || matchingRepos.has(repo)) ?? [],
