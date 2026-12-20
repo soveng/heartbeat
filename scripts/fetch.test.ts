@@ -1,30 +1,21 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  UnhealthyFetchError,
-  assertFetchHealthy,
-  buildDatasetFromConfig,
-  getToken,
-  type FetchHealth,
-} from './fetch';
+import { UnhealthyFetchError, writeSnapshot, buildDatasetFromConfig, getToken } from './fetch';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { StopRefresh } from './refreshError';
 import type { GitHubRepoActivity } from './events';
 import type { RepoGroupConfig } from './repoSources';
 
 const generatedAt = new Date('2026-05-10T00:00:00Z');
 
 const config: RepoGroupConfig = {
-  repos: ['owner/active', 'owner/old', 'owner/missing'],
-  groups: { 'SEC-01': ['owner/active', 'owner/old', 'owner/missing'] },
+  repos: ['owner/a', 'owner/b'],
+  groups: { 'SEC-01': ['owner/a', 'owner/b'] },
   emptyGroups: ['SEC-00'],
   skipped: [],
   source: 'test',
   ownerCount: 0,
-  projectCount: 3,
-};
-
-const logger = {
-  log() {},
-  warn() {},
-  error() {},
+  projectCount: 2,
 };
 
 function activity(repo: string, timestamp: string): GitHubRepoActivity {
@@ -46,53 +37,6 @@ function activity(repo: string, timestamp: string): GitHubRepoActivity {
   };
 }
 
-describe('buildDatasetFromConfig', () => {
-  test('records successful and missing repos while filtering old events', async () => {
-    const { dataset, health } = await buildDatasetFromConfig(config, {
-      generatedAt,
-      logger,
-      windowDays: 90,
-      fetchActivity: async (repo) => {
-        if (repo === 'owner/missing') return null;
-        if (repo === 'owner/old') return activity(repo, '2026-01-01T00:00:00Z');
-        return activity(repo, '2026-05-09T00:00:00Z');
-      },
-    });
-
-    expect(dataset.events.map((event) => event.repo)).toEqual(['owner/active']);
-    expect(dataset.catalog).toEqual({
-      source: 'test',
-      projectCount: 3,
-      skippedLinkCount: 0,
-      emptyGroups: ['SEC-00'],
-      groupCounts: { 'SEC-00': 0, 'SEC-01': 3 },
-    });
-    expect(health).toMatchObject({
-      totalRepos: 3,
-      successfulRepos: 2,
-      missingRepos: ['owner/missing'],
-      failedRepos: [],
-      eventCount: 1,
-    });
-  });
-
-  test('records unexpected fetch failures without writing a healthy summary', async () => {
-    const { health } = await buildDatasetFromConfig(config, {
-      generatedAt,
-      logger,
-      fetchActivity: async (repo) => {
-        if (repo === 'owner/old') throw new Error('rate limited');
-        if (repo === 'owner/missing') return null;
-        return activity(repo, '2026-05-09T00:00:00Z');
-      },
-    });
-
-    expect(health.failedRepos).toEqual([{ repo: 'owner/old', message: 'Refresh failed' }]);
-    expect(() => assertFetchHealthy(health)).toThrow(UnhealthyFetchError);
-    expect(() => assertFetchHealthy(health, 1)).not.toThrow();
-  });
-});
-
 describe('getToken', () => {
   test('requires a GitHub token and accepts GH_TOKEN fallback', () => {
     expect(() => getToken({})).toThrow('GITHUB_TOKEN (or GH_TOKEN) is required');
@@ -101,16 +45,113 @@ describe('getToken', () => {
   });
 });
 
-describe('assertFetchHealthy', () => {
-  test('allows healthy summaries', () => {
-    const health: FetchHealth = {
-      totalRepos: 1,
-      successfulRepos: 1,
-      missingRepos: [],
-      failedRepos: [],
-      eventCount: 1,
-    };
+const active = (repo: string) => activity(repo, '2026-05-09T00:00:00Z');
 
-    expect(() => assertFetchHealthy(health)).not.toThrow();
+describe('buildDatasetFromConfig', () => {
+  test('requires complete coverage for all sixteen pairs', async () => {
+    const states = ['active', 'quiet', 'missing', 'error'];
+    for (const a of states)
+      for (const b of states) {
+        const answers = [a, b];
+        const run = buildDatasetFromConfig(config, {
+          generatedAt,
+          fetchActivity: async (repo) => {
+            switch (answers[config.repos.indexOf(repo)]) {
+              case 'missing':
+                return null;
+              case 'error':
+                throw new Error('private marker');
+              case 'quiet':
+                return activity(repo, '2025-01-01T00:00:00Z');
+              default:
+                return active(repo);
+            }
+          },
+        });
+        const missing = answers.filter((s) => s === 'missing').length;
+        const failed = answers.filter((s) => s === 'error').length;
+        if (missing || failed) {
+          await expect(run).rejects.toBeInstanceOf(UnhealthyFetchError);
+          await expect(run).rejects.toMatchObject({
+            health: {
+              requested: 2,
+              successful: 2 - missing - failed,
+              missing,
+              failed,
+              unattempted: 0,
+            },
+          });
+        } else {
+          const dataset = await run;
+          expect(dataset.events.map((e) => e.repo)).toEqual(
+            config.repos.filter((_, i) => answers[i] === 'active'),
+          );
+          expect(dataset.coverage).toMatchObject({ requested: 2, successful: 2, sampled: true });
+          expect(dataset.catalog.groupCounts).toEqual({ 'SEC-00': 0, 'SEC-01': 2 });
+        }
+      }
   });
+
+  test('rejects zero requests and counts conversion failure exactly once', async () => {
+    await expect(
+      buildDatasetFromConfig(
+        { ...config, repos: [] },
+        { generatedAt, fetchActivity: async () => null },
+      ),
+    ).rejects.toBeInstanceOf(UnhealthyFetchError);
+    await expect(
+      buildDatasetFromConfig(config, {
+        generatedAt,
+        fetchActivity: async (repo) => {
+          const response = active(repo);
+          if (repo === 'owner/b') response.commits = JSON.parse('[null]');
+          return response;
+        },
+      }),
+    ).rejects.toMatchObject({ health: { requested: 2, successful: 1, failed: 1, unattempted: 0 } });
+  });
+
+  test('accounts for unattempted requests on quota or deadline', async () => {
+    await expect(
+      buildDatasetFromConfig(config, {
+        generatedAt,
+        fetchActivity: async () => {
+          throw new StopRefresh('quota');
+        },
+      }),
+    ).rejects.toMatchObject({ health: { successful: 0, failed: 1, unattempted: 1 } });
+    await expect(
+      buildDatasetFromConfig(config, {
+        generatedAt,
+        signal: AbortSignal.abort(),
+        fetchActivity: async () => null,
+      }),
+    ).rejects.toMatchObject({ health: { failed: 0, missing: 0, unattempted: 2 } });
+  });
+});
+
+test('preserves prior bytes on interruption and replaces them on recovery', async () => {
+  const dir = await mkdtemp(tmpdir() + '/refresh-');
+  const path = dir + '/events.json';
+  const build = (when: Date) =>
+    buildDatasetFromConfig(config, {
+      generatedAt: when,
+      fetchActivity: async (repo) => active(repo),
+    });
+  try {
+    const first = await build(generatedAt);
+    await writeSnapshot(path, first);
+    const bytes = await readFile(path, 'utf8');
+    const second = await build(new Date('2026-05-11T00:00:00Z'));
+    await expect(writeSnapshot(path, second, AbortSignal.abort())).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe(bytes);
+    expect(await readdir(dir)).toEqual(['events.json']);
+    await writeSnapshot(path, second);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(second);
+    await writeFile(dir + '/.events.json.interrupted.tmp', 'orphan');
+    await expect(writeSnapshot(path, first)).rejects.toThrow('Unfinished snapshot');
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(second);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
 });
