@@ -1,27 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadEvents } from './lib/loadEvents';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useEventSnapshot } from './lib/useEventSnapshot';
 import { useUrlSet } from './lib/useUrlSet';
 import { useUrlString } from './lib/useUrlString';
 import { filterEvents } from './lib/filterEvents';
 import { Timeline } from './components/Timeline';
 import { FilterBar } from './components/FilterBar';
-import type { Dataset } from './types';
 
 export function App() {
-  const [data, setData] = useState<Dataset | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { state: snapshot } = useEventSnapshot();
+  const data = 'data' in snapshot ? snapshot.data : null;
 
   const groupFilter = useUrlSet('groups');
   const repoFilter = useUrlSet('repos');
   const typeFilter = useUrlSet('types');
   const actorFilter = useUrlSet('devs');
   const [repoQuery, setRepoQuery] = useUrlString('q');
-
-  useEffect(() => {
-    loadEvents()
-      .then(setData)
-      .catch((err) => setError((err as Error).message));
-  }, []);
 
   // Track the filter bar's height so day headers in the Timeline can
   // stick just below it on desktop instead of being hidden behind it.
@@ -75,10 +68,10 @@ export function App() {
     [setActorSelection],
   );
 
-  if (error) {
+  if ('message' in snapshot) {
     return (
       <div className="p-6 text-red-400">
-        <p>Failed to load events: {error}</p>
+        <p>Failed to load events: {snapshot.message}</p>
         <p className="text-zinc-500 text-sm mt-2">
           Run <code className="text-zinc-300">bun run fetch</code> first to populate{' '}
           <code className="text-zinc-300">public/data/events.json</code>.
