@@ -22,6 +22,11 @@ const required = [
     'requires complete coverage for all sixteen pairs',
   ],
   [
+    'scripts/fetch.test.ts',
+    'buildDatasetFromConfig',
+    'includes exact window boundaries and excludes outside timestamps',
+  ],
+  [
     'scripts/hostedSmoke.test.ts',
     'publication smoke',
     'accepts quiet coverage through twelve hours only',
