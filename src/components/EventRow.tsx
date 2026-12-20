@@ -45,7 +45,9 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
   const [titleExpanded, setTitleExpanded] = useState(false);
   const meta = EVENT_TYPE_META[event.type];
   const time = utcTimestamp(event.timestamp).slice(11, 16);
-  const canExpandTitle = event.title.length > 20;
+  const title = event.title.trim() ? event.title : event.shortId;
+  const canExpandTitle = title.length > 20;
+  const hasActor = Boolean(event.actor.trim());
 
   return (
     <div className="flex flex-wrap items-baseline gap-x-3 px-2 py-1 text-sm leading-6 hover:bg-zinc-900/60 sm:py-0.5">
@@ -81,28 +83,32 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
       >
         <RepoLabel repo={event.repo} duplicateNames={duplicateRepoNames} />
       </FilterButton>
-      <FilterButton
-        value={event.actor}
-        label={`Filter by developer ${event.actor}`}
-        onSelect={onSelectActor}
-        className="min-w-0 max-w-[8rem] text-emerald-300 hover:text-emerald-200 sm:max-w-[10rem]"
-      >
-        {event.actor}
-      </FilterButton>
+      {hasActor ? (
+        <FilterButton
+          value={event.actor}
+          label={`Filter by developer ${event.actor}`}
+          onSelect={onSelectActor}
+          className="min-w-0 max-w-[8rem] text-emerald-300 hover:text-emerald-200 sm:max-w-[10rem]"
+        >
+          {event.actor}
+        </FilterButton>
+      ) : (
+        <span className="text-zinc-400">unknown</span>
+      )}
       <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-0 sm:pl-0">
         <a
           href={event.url}
           target="_blank"
           rel="noreferrer noopener"
           className={`min-w-0 flex-1 text-zinc-200 ${canExpandTitle && !titleExpanded ? 'truncate' : 'wrap-anywhere'}`}
-          title={event.title}
-          aria-label={`${meta.label}: ${event.title}`}
+          title={title}
+          aria-label={`${meta.label}: ${title}`}
           data-event-title=""
         >
           <span className="mr-1 text-zinc-400 sm:hidden" aria-hidden="true">
             └─
           </span>
-          {event.title}
+          {title}
         </a>
         {canExpandTitle && (
           <button

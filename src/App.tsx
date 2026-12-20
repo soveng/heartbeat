@@ -147,7 +147,7 @@ export function App() {
       </a>
       <header
         ref={filterBarRef}
-        className="z-10 space-y-2 border-b border-zinc-700 bg-zinc-950 px-3 py-2 sm:sticky sm:top-0 sm:max-h-[62vh] sm:overflow-y-auto"
+        className="z-10 space-y-1.5 border-b border-zinc-700 bg-zinc-950 px-3 py-2 sm:sticky sm:space-y-2 sm:top-0 sm:max-h-[62vh] sm:overflow-y-auto"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
@@ -168,7 +168,7 @@ export function App() {
             rel="noreferrer noopener"
             className="text-right text-xs text-zinc-400 hover:text-zinc-200"
           >
-            by Sovereign Engineering
+            Sovereign Engineering
           </a>
         </div>
         {data && (

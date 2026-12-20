@@ -76,3 +76,13 @@ test('paging identity ignores selection order and preserves active empty group u
   );
   expect(filterKey({ ...base, matchingRepos: new Set() })).not.toBe(filterKey(base));
 });
+
+test('uses the short ID and describes an unknown developer when activity has no title or actor', () => {
+  const event = { ...eventAt(0), title: ' ', actor: '', shortId: 'abc0123' };
+  const html = renderToStaticMarkup(
+    React.createElement(Timeline, { events: [event], filterKey: '' }),
+  );
+  expect(html).toContain('aria-label="commit: abc0123"');
+  expect(html).toContain('>unknown</span>');
+  expect(html).not.toContain('aria-label="Filter by developer ');
+});

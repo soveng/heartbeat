@@ -4,7 +4,8 @@ import { EVENT_TYPE_META } from '../eventTypes';
 import type { FilterControl } from '../lib/useUrlFilters';
 import { RepoLabel } from './RepoLabel';
 
-const CHIP_BASE = 'max-w-full px-2 py-1 sm:py-0.5 text-xs rounded border transition-colors';
+const CHIP_BASE =
+  'max-w-full px-1.5 py-1 sm:px-2 sm:py-0.5 text-xs rounded border transition-colors';
 const CHIP_IDLE = 'border-zinc-500 text-zinc-400 hover:text-zinc-200 hover:border-zinc-300';
 const CHIP_ACTIVE = 'border-zinc-400 bg-zinc-800 text-zinc-100';
 const ROW_LABEL = 'text-zinc-400 text-xs shrink-0 w-14';
@@ -68,16 +69,24 @@ function ChipRow({
   label,
   clearLabel,
   onClear,
+  compactLabel,
   children,
 }: {
   label: string;
   clearLabel: string;
   onClear?: () => void;
+  compactLabel?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className={ROW_LABEL}>{label}</span>
+    <div
+      role="group"
+      aria-label={label.slice(0, -1)}
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      <span aria-hidden="true" className={`${ROW_LABEL} ${compactLabel ? 'hidden sm:inline' : ''}`}>
+        {label}
+      </span>
       {children}
       {onClear && <ClearButton label={clearLabel} onClick={onClear} />}
     </div>
@@ -131,9 +140,14 @@ export function FilterBar({
   );
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5 sm:space-y-2">
       {groupNames.length > 0 && (
-        <ChipRow label="group:" clearLabel="Clear groups" onClear={clearIfActive(groupFilter)}>
+        <ChipRow
+          compactLabel
+          label="group:"
+          clearLabel="Clear groups"
+          onClear={clearIfActive(groupFilter)}
+        >
           {groupNames.map((group) => (
             <Chip
               key={group}
@@ -203,7 +217,12 @@ export function FilterBar({
         </div>
       </div>
 
-      <ChipRow label="types:" clearLabel="Clear event types" onClear={clearIfActive(typeFilter)}>
+      <ChipRow
+        compactLabel
+        label="types:"
+        clearLabel="Clear event types"
+        onClear={clearIfActive(typeFilter)}
+      >
         {EVENT_TYPES.map((type) => {
           const meta = EVENT_TYPE_META[type];
           return (

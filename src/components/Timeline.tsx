@@ -39,7 +39,9 @@ function TimelineImpl({
     const index = focusAfterExpansion.current;
     focusAfterExpansion.current = null;
     if (index === null) return;
-    list.current?.querySelectorAll<HTMLAnchorElement>('[data-event-title]')[index]?.focus();
+    const target = list.current?.querySelectorAll<HTMLAnchorElement>('[data-event-title]')[index];
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
   }, [shown]);
 
   const countLabel =
@@ -49,7 +51,7 @@ function TimelineImpl({
 
   return (
     <div ref={list}>
-      <p role="status" className="px-3 py-2 text-xs text-zinc-400">
+      <p role="status" className="px-3 py-1 text-xs text-zinc-400">
         {countLabel}
       </p>
       {groups.map(({ date, events: dayEvents, shown: shownToday, total }) => (
@@ -81,7 +83,10 @@ function TimelineImpl({
           <button
             type="button"
             onClick={(e) => {
-              if (hiddenCount <= VISIBLE_EVENT_STEP && document.activeElement === e.currentTarget) {
+              if (
+                e.detail === 0 ||
+                (hiddenCount <= VISIBLE_EVENT_STEP && document.activeElement === e.currentTarget)
+              ) {
                 focusAfterExpansion.current = shown;
               }
               setPage((previous) => {
