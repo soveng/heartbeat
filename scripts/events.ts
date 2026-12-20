@@ -1,45 +1,47 @@
-import type { Event, EventType } from '../src/types';
+import { z } from 'zod';
+import { EventSchema, type Event, type EventType } from '../src/types';
 
-export type Actor = { login: string } | null;
+const actor = z.object({ login: z.string().min(1) }).nullable();
+const timestamp = EventSchema.shape.timestamp;
+const url = z.string().regex(/^https:\/\/github\.com\/[^/]+\/[^/]+\//i);
 
-export type CommitNode = {
-  oid: string;
-  abbreviatedOid: string;
-  committedDate: string;
-  messageHeadline: string;
-  url: string;
-  author: { user: Actor; name: string | null } | null;
-};
+export const CommitSchema = z.object({
+  oid: z.string().min(1),
+  abbreviatedOid: z.string().min(1),
+  committedDate: timestamp,
+  messageHeadline: z.string(),
+  url,
+  author: z.object({ user: actor, name: z.string().nullable() }).nullable(),
+});
 
-export type PrNode = {
-  number: number;
-  title: string;
-  url: string;
-  createdAt: string;
-  mergedAt: string | null;
-  closedAt: string | null;
-  merged: boolean;
-  author: Actor;
-  mergedBy: Actor;
-};
+export const IssueSchema = z.object({
+  number: z.int().positive(),
+  title: z.string(),
+  url,
+  createdAt: timestamp,
+  closedAt: timestamp.nullable(),
+  author: actor,
+});
 
-export type IssueNode = {
-  number: number;
-  title: string;
-  url: string;
-  createdAt: string;
-  closedAt: string | null;
-  author: Actor;
-};
+export const PrSchema = IssueSchema.extend({
+  mergedAt: timestamp.nullable(),
+  merged: z.boolean(),
+  mergedBy: actor,
+}).refine((pr) => pr.merged === (pr.mergedAt !== null));
 
-export type ReleaseNode = {
-  tagName: string;
-  name: string | null;
-  url: string;
-  publishedAt: string | null;
-  createdAt: string;
-  author: Actor;
-};
+export const ReleaseSchema = z.object({
+  tagName: z.string().min(1),
+  name: z.string().nullable(),
+  url,
+  isDraft: z.boolean(),
+  publishedAt: timestamp.nullable(),
+  author: actor,
+});
+
+type CommitNode = z.infer<typeof CommitSchema>;
+type PrNode = z.infer<typeof PrSchema>;
+type IssueNode = z.infer<typeof IssueSchema>;
+type ReleaseNode = z.infer<typeof ReleaseSchema>;
 
 export type GitHubRepoActivity = {
   repo: string;
@@ -73,7 +75,7 @@ function makeEvent(e: EventInput): Event {
   };
 }
 
-const login = (a: Actor) => a?.login ?? 'unknown';
+const login = (a: z.infer<typeof actor>) => a?.login ?? 'unknown';
 
 function commitToEvents(repo: string, n: CommitNode): Event[] {
   return [
@@ -134,12 +136,13 @@ function issueToEvents(repo: string, n: IssueNode): Event[] {
 }
 
 function releaseToEvents(repo: string, n: ReleaseNode): Event[] {
+  if (n.isDraft || !n.publishedAt) return [];
   return [
     makeEvent({
       repo,
       type: 'release',
       nativeId: n.tagName,
-      timestamp: n.publishedAt ?? n.createdAt,
+      timestamp: n.publishedAt,
       actor: login(n.author),
       title: n.name ?? n.tagName,
       url: n.url,

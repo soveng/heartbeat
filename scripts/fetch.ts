@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { graphql } from '@octokit/graphql';
+import { failureReason } from './refreshError';
 import { DatasetSchema, type CatalogCoverage, type Dataset, type Event } from '../src/types';
 import { fetchRepoActivity, type RepoFetchLimits } from './github';
 import { repoActivityToEvents } from './events';
@@ -57,10 +57,6 @@ export function getToken(env: Record<string, string | undefined> = process.env):
     throw new Error('GITHUB_TOKEN (or GH_TOKEN) is required to run the fetcher.');
   }
   return token;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function eventSort(a: Event, b: Event): number {
@@ -121,7 +117,7 @@ export async function buildDatasetFromConfig(
       const activity = await options.fetchActivity(repo, limits);
       if (!activity) {
         missingRepos.push(repo);
-        logger.warn(`! ${repo}: not found or inaccessible, skipping`);
+        logger.warn(`Repository not found or inaccessible`);
         continue;
       }
       successfulRepos += 1;
@@ -130,9 +126,9 @@ export async function buildDatasetFromConfig(
       logger.log(`  ${repo}: ${recent.length} events (of ${events.length} fetched)`);
       all.push(...recent);
     } catch (err) {
-      const message = errorMessage(err);
+      const message = failureReason(err);
       failedRepos.push({ repo, message });
-      logger.error(`! ${repo}: ${message}`);
+      logger.error(message);
     }
   }
 
@@ -167,8 +163,6 @@ async function main() {
     throw new Error('No GitHub repositories found in SovEng project sources.');
   }
 
-  const client = graphql.defaults({ headers: { authorization: `token ${token}` } });
-
   console.log(
     `Fetching ${config.repos.length} repo(s), groups=${Object.keys(config.groups).length}, window=${WINDOW_DAYS}d`,
   );
@@ -178,7 +172,7 @@ async function main() {
   }
 
   const { dataset, health } = await buildDatasetFromConfig(config, {
-    fetchActivity: (repo, limits) => fetchRepoActivity(client, repo, limits),
+    fetchActivity: (repo, limits) => fetchRepoActivity(token, repo, limits),
   });
   console.log(
     `Fetch summary: ${health.successfulRepos}/${health.totalRepos} repo(s), ${health.missingRepos.length} missing, ${health.failedRepos.length} failed, ${health.eventCount} event(s)`,
@@ -187,12 +181,12 @@ async function main() {
 
   await mkdir(dirname(OUT_PATH), { recursive: true });
   await writeFile(OUT_PATH, JSON.stringify(dataset, null, 2) + '\n');
-  console.log(`Wrote ${dataset.events.length} events -> ${OUT_PATH}`);
+  console.log(`Wrote ${dataset.events.length} events`);
 }
 
 if (import.meta.main) {
   main().catch((err) => {
-    console.error(err);
+    console.error(failureReason(err));
     process.exit(1);
   });
 }

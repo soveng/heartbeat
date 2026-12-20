@@ -1,12 +1,20 @@
 import { RefreshError } from './refreshError';
 import { z } from 'zod';
 import { graphql } from '@octokit/graphql';
-import type { CommitNode, GitHubRepoActivity, IssueNode, PrNode, ReleaseNode } from './events';
+import {
+  CommitSchema,
+  type GitHubRepoActivity,
+  IssueSchema,
+  PrSchema,
+  ReleaseSchema,
+} from './events';
 
+const repoName = z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/i);
 const GithubRepoSchema = z.object({
-  full_name: z.string(),
-  archived: z.boolean().default(false),
-  private: z.boolean().default(false),
+  full_name: repoName,
+  archived: z.boolean(),
+  private: z.boolean(),
+  visibility: z.enum(['public', 'private', 'internal']),
 });
 
 const GithubRepoListSchema = z.array(GithubRepoSchema);
@@ -33,7 +41,7 @@ async function fetchOwnerReposFromEndpoint(
   const repos: string[] = [];
   for (let page = 1; ; page += 1) {
     const url = `${apiBase}/${endpoint}/${encodeURIComponent(owner)}/repos?per_page=100&page=${page}`;
-    const res = await fetch(url, { headers: githubHeaders(token) });
+    const res = await fetch(url, { headers: githubHeaders(token), redirect: 'error' });
     if (res.status === 404 && page === 1) return null;
     if (!res.ok) {
       throw new RefreshError(`Owner page ${page} HTTP ${res.status}`);
@@ -41,7 +49,8 @@ async function fetchOwnerReposFromEndpoint(
 
     const batch = GithubRepoListSchema.parse(await res.json());
     for (const repo of batch) {
-      if (!repo.private && !repo.archived) repos.push(repo.full_name);
+      if (!repo.private && repo.visibility === 'public' && !repo.archived)
+        repos.push(repo.full_name);
     }
     if (batch.length < 100) break;
   }
@@ -60,15 +69,26 @@ export async function listPublicOwnerRepos(
   return [...new Set(repos)].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
-type RepoQueryResult = {
-  repository: {
-    nameWithOwner: string;
-    defaultBranchRef: { target: { history: { nodes: CommitNode[] } } } | null;
-    pullRequests: { nodes: PrNode[] };
-    issues: { nodes: IssueNode[] };
-    releases: { nodes: ReleaseNode[] };
-  } | null;
-};
+function connection<T extends z.ZodType>(schema: T) {
+  return z.object({ nodes: z.array(schema) });
+}
+
+const RepoQueryResult = z.object({
+  repository: z
+    .object({
+      nameWithOwner: repoName,
+      visibility: z.literal('PUBLIC'),
+      defaultBranchRef: z
+        .object({
+          target: z.object({ history: connection(CommitSchema) }),
+        })
+        .nullable(),
+      pullRequests: connection(PrSchema),
+      issues: connection(IssueSchema),
+      releases: connection(ReleaseSchema),
+    })
+    .nullable(),
+});
 
 export type RepoFetchLimits = {
   commits: number;
@@ -88,6 +108,7 @@ const REPO_QUERY = /* GraphQL */ `
   ) {
     repository(owner: $owner, name: $name) {
       nameWithOwner
+      visibility
       defaultBranchRef {
         target {
           ... on Commit {
@@ -144,7 +165,7 @@ const REPO_QUERY = /* GraphQL */ `
           name
           url
           publishedAt
-          createdAt
+          isDraft
           author {
             login
           }
@@ -155,12 +176,14 @@ const REPO_QUERY = /* GraphQL */ `
 `;
 
 export async function fetchRepoActivity(
-  client: typeof graphql,
+  token: string,
   repoName: string,
   limits: RepoFetchLimits,
 ): Promise<GitHubRepoActivity | null> {
   const [owner, name] = repoName.split('/');
-  const data = await client<RepoQueryResult>(REPO_QUERY, {
+  const data = await graphql(REPO_QUERY, {
+    headers: githubHeaders(token),
+    request: { redirect: 'error', log: { warn() {} } },
     owner,
     name,
     commits: limits.commits,
@@ -168,7 +191,9 @@ export async function fetchRepoActivity(
     issues: limits.issues,
     releases: limits.releases,
   });
-  const repo = data.repository;
+  const parsed = RepoQueryResult.safeParse(data);
+  if (!parsed.success) throw new RefreshError('Expected valid public repository activity');
+  const repo = parsed.data.repository;
   if (!repo) return null;
   return {
     repo: repoName,

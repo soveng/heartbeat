@@ -87,7 +87,7 @@ describe('buildDatasetFromConfig', () => {
       },
     });
 
-    expect(health.failedRepos).toEqual([{ repo: 'owner/old', message: 'rate limited' }]);
+    expect(health.failedRepos).toEqual([{ repo: 'owner/old', message: 'Refresh failed' }]);
     expect(() => assertFetchHealthy(health)).toThrow(UnhealthyFetchError);
     expect(() => assertFetchHealthy(health, 1)).not.toThrow();
   });

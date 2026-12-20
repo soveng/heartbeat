@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { listPublicOwnerRepos } from './github';
+import { repoActivityToEvents } from './events';
+import { listPublicOwnerRepos, fetchRepoActivity } from './github';
 
 const repo = { full_name: 'org/project', private: false, archived: false, visibility: 'public' };
 const fullPage = Array.from({ length: 100 }, (_, i) => ({ ...repo, full_name: 'org/project' + i }));
@@ -37,6 +38,107 @@ describe('listPublicOwnerRepos', () => {
       } finally {
         request.mockRestore();
       }
+    }
+  });
+});
+
+test('owner expansion includes only explicitly public, unarchived repositories', async () => {
+  const request = spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json([
+      repo,
+      { ...repo, full_name: 'org/internal', visibility: 'internal' },
+      { ...repo, full_name: 'org/private', private: true, visibility: 'private' },
+      { ...repo, full_name: 'org/archived', archived: true },
+    ]),
+  );
+  try {
+    expect(await listPublicOwnerRepos('org', { token: 'fake' })).toEqual(['org/project']);
+    for (const missing of [
+      { visibility: undefined },
+      { private: undefined },
+      { archived: undefined },
+    ]) {
+      request.mockResolvedValue(Response.json([{ ...repo, ...missing }]));
+      await expect(listPublicOwnerRepos('org', { token: 'fake' })).rejects.toThrow();
+    }
+  } finally {
+    request.mockRestore();
+  }
+});
+
+const limits = { commits: 100, prs: 50, issues: 50, releases: 20 };
+const empty = { nodes: [], pageInfo: { hasNextPage: false } };
+const repository = {
+  nameWithOwner: repo.full_name,
+  visibility: 'PUBLIC',
+  defaultBranchRef: null,
+  pullRequests: empty,
+  issues: empty,
+  releases: empty,
+};
+
+describe('fetchRepoActivity', () => {
+  test('requires a public repository and valid activity even on HTTP 200', async () => {
+    const request = spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ data: { repository: null } }),
+    );
+    try {
+      expect(await fetchRepoActivity('fake', repo.full_name, limits)).toBeNull();
+      for (const change of [
+        { visibility: 'PRIVATE' },
+        { visibility: undefined },
+        { issues: { ...empty, nodes: [null] } },
+      ]) {
+        request.mockResolvedValue(
+          Response.json({ data: { repository: { ...repository, ...change } } }),
+        );
+        await expect(fetchRepoActivity('fake', repo.full_name, limits)).rejects.toThrow();
+      }
+      request.mockResolvedValue(
+        Response.json({ data: { repository }, errors: [{ message: 'private marker' }] }),
+      );
+      await expect(fetchRepoActivity('fake', repo.full_name, limits)).rejects.toThrow();
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  test('keeps published prereleases and excludes drafts and unpublished releases', async () => {
+    const release = {
+      tagName: 'v2-beta',
+      name: null,
+      isPrerelease: true,
+      isDraft: false,
+      author: null,
+      publishedAt: '2026-05-04T12:00:00Z',
+      url: 'https://github.com/org/project/releases/tag/v2-beta',
+    };
+    const releases = {
+      ...empty,
+      nodes: [
+        release,
+        { ...release, tagName: 'draft', isDraft: true },
+        { ...release, tagName: 'hidden', publishedAt: null },
+      ],
+    };
+    const request = spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ data: { repository: { ...repository, releases } } }),
+    );
+    try {
+      const activity = await fetchRepoActivity('fake', repo.full_name, limits);
+      if (!activity) throw new Error('Missing public activity');
+      expect(repoActivityToEvents(activity).map((e) => e.id)).toEqual([
+        'org/project:release:v2-beta',
+      ]);
+      const [url, init] = request.mock.calls[0];
+      expect(url).toBe('https://api.github.com/graphql');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fake');
+      const body = JSON.parse(String(init?.body));
+      expect(body.variables).toEqual({ ...limits, owner: 'org', name: 'project' });
+      expect(body.query).toContain('visibility');
+      expect(body.query).toContain('isDraft');
+    } finally {
+      request.mockRestore();
     }
   });
 });
