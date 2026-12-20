@@ -57,6 +57,9 @@ const CoverageSchema = z.object({
   ownersResolved: count,
   sampled: z.literal(true),
   omittedFuture: count.optional(),
+  capped: z
+    .object({ commits: count, pullRequests: count, issues: count, releases: count })
+    .optional(),
 });
 
 export const DatasetSchema = z
@@ -67,10 +70,11 @@ export const DatasetSchema = z
     groups: z.record(z.string(), z.array(z.string())).default({}),
     catalog: CatalogCoverageSchema.optional(),
     coverage: CoverageSchema.optional(),
+    aliases: z.record(z.string(), z.string()).optional(),
     events: z.array(EventSchema),
   })
-  .refine(({ coverage, catalog, groups, repos, events }) => {
-    if (!coverage) return true; // Older snapshots cannot establish completeness.
+  .refine(({ coverage, catalog, groups, repos, events, aliases = {} }) => {
+    if (!coverage) return !Object.keys(aliases).length; // Older snapshots cannot establish completeness.
     if (!catalog || !catalog.projectCount) return false;
     const names = new Set(repos);
     const groupNames = [...Object.keys(groups), ...catalog.emptyGroups];
@@ -78,7 +82,10 @@ export const DatasetSchema = z
       coverage.successful === coverage.requested &&
       coverage.ownersResolved === coverage.ownersRequested &&
       names.size === repos.length &&
-      coverage.requested === names.size &&
+      coverage.requested === names.size + Object.keys(aliases).length &&
+      Object.entries(aliases).every(([alias, repo]) => !names.has(alias) && names.has(repo)) &&
+      Object.values(coverage.capped ?? {}).every((n) => n <= names.size) &&
+      new Set(events.map((event) => event.id)).size === events.length &&
       Object.keys(catalog.groupCounts).length === groupNames.length &&
       new Set(groupNames).size === groupNames.length &&
       groupNames.every((group) => catalog.groupCounts[group] === (groups[group]?.length ?? 0)) &&

@@ -160,3 +160,7 @@ export function repoActivityToEvents(activity: GitHubRepoActivity): Event[] {
     ...activity.releases.flatMap((n) => releaseToEvents(activity.repo, n)),
   ];
 }
+
+export function withRepo(event: Event, repo: string): Event {
+  return { ...event, repo, id: repo + event.id.slice(event.repo.length) };
+}

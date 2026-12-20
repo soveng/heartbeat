@@ -86,6 +86,7 @@ describe('fetchRepoActivity', () => {
       expect(await fetchRepoActivity('fake', repo.full_name, limits)).toBeNull();
       for (const change of [
         { visibility: 'PRIVATE' },
+        { issues: { nodes: [] } },
         { visibility: undefined },
         { issues: { ...empty, nodes: [null] } },
       ]) {
@@ -115,6 +116,7 @@ describe('fetchRepoActivity', () => {
     };
     const releases = {
       ...empty,
+      pageInfo: { hasNextPage: true },
       nodes: [
         release,
         { ...release, tagName: 'draft', isDraft: true },
@@ -135,6 +137,8 @@ describe('fetchRepoActivity', () => {
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fake');
       const body = JSON.parse(String(init?.body));
       expect(body.variables).toEqual({ ...limits, owner: 'org', name: 'project' });
+      expect(body.query.match(/hasNextPage/g)).toHaveLength(4);
+      expect(activity.capped).toEqual(['releases']);
       expect(body.query).toContain('visibility');
       expect(body.query).toContain('isDraft');
     } finally {

@@ -1,8 +1,14 @@
+import { isDeepStrictEqual } from 'node:util';
 import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CurrentDatasetSchema, type CatalogCoverage, type Event } from '../src/types';
-import { fetchRepoActivity, type RepoFetchLimits } from './github';
-import { repoActivityToEvents, type GitHubRepoActivity } from './events';
+import {
+  fetchRepoActivity,
+  type RepoFetchLimits,
+  type FetchedActivity,
+  type Connection,
+} from './github';
+import { repoActivityToEvents, withRepo } from './events';
 import { loadRepoConfig, type RepoGroupConfig } from './repoSources';
 import { failureReason, RefreshError, StopRefresh } from './refreshError';
 
@@ -11,7 +17,7 @@ const LIMITS = { commits: 100, prs: 50, issues: 50, releases: 20 };
 const OUT_PATH = resolve(import.meta.dir, '../public/data/events.json');
 
 type FetchDatasetOptions = {
-  fetchActivity: (repo: string, limits: RepoFetchLimits) => Promise<GitHubRepoActivity | null>;
+  fetchActivity: (repo: string, limits: RepoFetchLimits) => Promise<FetchedActivity | null>;
   generatedAt: Date;
   signal?: AbortSignal;
 };
@@ -59,15 +65,41 @@ function catalogCoverage(config: RepoGroupConfig): CatalogCoverage {
   };
 }
 
+type Repository = {
+  requests: string[];
+  capped: Set<Connection>;
+  events: Map<string, Event>;
+};
+
+function mergeActivity(
+  repositories: Map<string, Repository>,
+  request: string,
+  activity: FetchedActivity,
+) {
+  const canonical = activity.repo.toLowerCase();
+  const source: Repository = repositories.get(canonical) ?? {
+    requests: [],
+    capped: new Set(),
+    events: new Map(),
+  };
+  const converted = repoActivityToEvents({ ...activity, repo: canonical });
+  for (const event of converted) {
+    const previous = source.events.get(event.id);
+    if (previous && !isDeepStrictEqual(previous, event))
+      throw new RefreshError('Conflicting records for one event');
+    source.events.set(event.id, event);
+  }
+  source.requests.push(request);
+  for (const key of activity.capped) source.capped.add(key);
+  repositories.set(canonical, source);
+}
+
 export async function buildDatasetFromConfig(
   config: RepoGroupConfig,
   options: FetchDatasetOptions,
 ) {
   const { generatedAt, signal } = options;
-  const end = generatedAt.toISOString();
-  const cutoff = new Date(generatedAt.getTime() - WINDOW_DAYS * 86_400_000).toISOString();
-  let omittedFuture = 0;
-  const events: Event[] = [];
+  const repositories = new Map<string, Repository>();
   const health: FetchHealth = {
     requested: config.repos.length,
     successful: 0,
@@ -92,11 +124,7 @@ export async function buildDatasetFromConfig(
         reason = 'Repository not found or inaccessible';
         continue;
       }
-      // All three timestamps use UTC with millisecond precision.
-      for (const event of repoActivityToEvents(activity)) {
-        if (event.timestamp > end) omittedFuture++;
-        else if (event.timestamp >= cutoff) events.push(event);
-      }
+      mergeActivity(repositories, repo, activity);
       health.successful++;
     } catch (error) {
       health.failed++;
@@ -107,6 +135,31 @@ export async function buildDatasetFromConfig(
   if (!health.requested || health.successful !== health.requested)
     throw new UnhealthyFetchError(health, reason);
 
+  const end = generatedAt.toISOString();
+  const cutoff = new Date(generatedAt.getTime() - WINDOW_DAYS * 86_400_000).toISOString();
+  const events: Event[] = [];
+  const aliases: Record<string, string> = {};
+  const capped = { commits: 0, pullRequests: 0, issues: 0, releases: 0 };
+  let omittedFuture = 0;
+  for (const [canonical, source] of repositories) {
+    // A transferred project keeps its catalog spelling, even if discovery also found the new name.
+    const repo =
+      source.requests.find((name) => name.toLowerCase() !== canonical) ?? source.requests[0];
+    for (const name of source.requests) if (name !== repo) aliases[name] = repo;
+    for (const key of source.capped) capped[key]++;
+    // All timestamps use UTC with millisecond precision.
+    for (const event of source.events.values()) {
+      if (event.timestamp > end) omittedFuture++;
+      else if (event.timestamp >= cutoff) events.push(withRepo(event, repo));
+    }
+  }
+  const repos = config.repos.filter((name) => !aliases[name]);
+  const groups = Object.fromEntries(
+    Object.entries(config.groups).map(([group, names]) => [
+      group,
+      [...new Set(names.map((name) => aliases[name] ?? name))],
+    ]),
+  );
   events.sort((a, b) => {
     if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? 1 : -1;
     return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
@@ -114,10 +167,11 @@ export async function buildDatasetFromConfig(
   return CurrentDatasetSchema.parse({
     generatedAt: end,
     windowDays: WINDOW_DAYS,
-    repos: config.repos,
-    groups: config.groups,
-    catalog: catalogCoverage(config),
-    coverage: { ...health, sampled: true, omittedFuture },
+    repos,
+    groups,
+    ...(Object.keys(aliases).length ? { aliases } : {}),
+    catalog: catalogCoverage({ ...config, groups }),
+    coverage: { ...health, sampled: true, omittedFuture, capped },
     events,
   });
 }

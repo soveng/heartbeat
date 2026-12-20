@@ -38,6 +38,7 @@ describe('snapshot coverage', () => {
       { unattempted: 1 },
       { ownersResolved: 0 },
       { sampled: undefined },
+      { capped: { commits: 2, pullRequests: 0, releases: 0, issues: 0 } },
       { requested: 0, successful: 0 },
     ]) {
       expect(
@@ -46,6 +47,7 @@ describe('snapshot coverage', () => {
     }
     for (const change of [
       { repos: ['other/repo'] },
+      { aliases: { 'x/y': 'absent/repo' }, coverage: { ...coverage, requested: 2, successful: 2 } },
       { repos: [] },
       { catalog: undefined },
       { groups: {} },

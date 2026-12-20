@@ -3,7 +3,7 @@ import { UnhealthyFetchError, writeSnapshot, buildDatasetFromConfig, getToken } 
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { StopRefresh } from './refreshError';
-import type { GitHubRepoActivity } from './events';
+import type { FetchedActivity } from './github';
 import type { RepoGroupConfig } from './repoSources';
 
 const generatedAt = new Date('2026-05-10T00:00:00Z');
@@ -18,9 +18,10 @@ const config: RepoGroupConfig = {
   projectCount: 2,
 };
 
-function activity(repo: string, timestamp: string): GitHubRepoActivity {
+function activity(repo: string, timestamp: string): FetchedActivity {
   return {
     repo,
+    capped: [],
     commits: [
       {
         oid: `${repo}-commit`,
@@ -188,4 +189,52 @@ test('preserves prior bytes on interruption and replaces them on recovery', asyn
   } finally {
     await rm(dir, { recursive: true });
   }
+});
+
+test('merges transferred names across groups without changing historical IDs', async () => {
+  const first = 'contextvm/ts-sdk';
+  const second = 'pablof7z/tenex';
+  const sdk = 'ContextVM/sdk';
+  const tenex = 'tenex-chat/tenex';
+  const repos = [sdk, first, second, tenex, tenex.toUpperCase()];
+  const dataset = await buildDatasetFromConfig(
+    {
+      ...config,
+      repos,
+      groups: { 'SEC-01': [first, second], other: [sdk, tenex, tenex.toUpperCase()] },
+    },
+    {
+      generatedAt,
+      fetchActivity: async (repo) => {
+        const response = active(repo === first || repo === sdk ? sdk : tenex);
+        response.commits[0].oid = 'abc';
+        response.commits.push({ ...response.commits[0] });
+        response.capped = ['commits'];
+        return response;
+      },
+    },
+  );
+  expect(dataset.repos).toEqual([first, second]);
+  expect(dataset.aliases).toEqual({ [sdk]: first, [tenex]: second, [tenex.toUpperCase()]: second });
+  expect(dataset.coverage).toMatchObject({ requested: 5, successful: 5, capped: { commits: 2 } });
+  expect(dataset.groups).toEqual({ 'SEC-01': [first, second], other: [first, second] });
+  expect(dataset.catalog.groupCounts.other).toBe(2);
+  expect(dataset.events.map((e) => e.id)).toEqual([
+    'contextvm/ts-sdk:commit:abc',
+    'pablof7z/tenex:commit:abc',
+  ]);
+  expect(dataset.events[0].url).toContain('ContextVM/sdk');
+});
+
+test('rejects conflicting events for the same canonical identity', async () => {
+  await expect(
+    buildDatasetFromConfig(config, {
+      generatedAt,
+      fetchActivity: async (repo) => {
+        const response = active('owner/project');
+        response.commits[0].messageHeadline = repo;
+        return response;
+      },
+    }),
+  ).rejects.toThrow('Conflicting records');
 });

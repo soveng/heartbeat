@@ -90,7 +90,7 @@ export async function listPublicOwnerRepos(
 }
 
 function connection<T extends z.ZodType>(schema: T) {
-  return z.object({ nodes: z.array(schema) });
+  return z.object({ nodes: z.array(schema), pageInfo: z.object({ hasNextPage: z.boolean() }) });
 }
 
 const RepoQueryResult = z.object({
@@ -109,6 +109,10 @@ const RepoQueryResult = z.object({
     })
     .nullable(),
 });
+
+const CONNECTIONS = ['commits', 'pullRequests', 'issues', 'releases'] as const;
+export type Connection = (typeof CONNECTIONS)[number];
+export type FetchedActivity = GitHubRepoActivity & { capped: Connection[] };
 
 export type RepoFetchLimits = {
   commits: number;
@@ -133,6 +137,9 @@ const REPO_QUERY = /* GraphQL */ `
         target {
           ... on Commit {
             history(first: $commits) {
+              pageInfo {
+                hasNextPage
+              }
               nodes {
                 oid
                 abbreviatedOid
@@ -151,6 +158,9 @@ const REPO_QUERY = /* GraphQL */ `
         }
       }
       pullRequests(first: $prs, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           number
           title
@@ -168,6 +178,9 @@ const REPO_QUERY = /* GraphQL */ `
         }
       }
       issues(first: $issues, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           number
           title
@@ -180,6 +193,9 @@ const REPO_QUERY = /* GraphQL */ `
         }
       }
       releases(first: $releases, orderBy: { field: CREATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           tagName
           name
@@ -200,7 +216,7 @@ export async function fetchRepoActivity(
   repoName: string,
   limits: RepoFetchLimits,
   run?: AbortSignal,
-): Promise<GitHubRepoActivity | null> {
+): Promise<FetchedActivity | null> {
   const [owner, name] = repoName.split('/');
   const signal = requestSignal(run);
   let data: unknown;
@@ -230,9 +246,12 @@ export async function fetchRepoActivity(
   if (!parsed.success) throw new RefreshError('Expected valid public repository activity');
   const repo = parsed.data.repository;
   if (!repo) return null;
+  const commits = repo.defaultBranchRef?.target.history;
+  const connections = { ...repo, commits };
   return {
-    repo: repoName,
-    commits: repo.defaultBranchRef?.target.history.nodes ?? [],
+    repo: repo.nameWithOwner,
+    capped: CONNECTIONS.filter((key) => connections[key]?.pageInfo.hasNextPage),
+    commits: commits?.nodes ?? [],
     pullRequests: repo.pullRequests.nodes,
     issues: repo.issues.nodes,
     releases: repo.releases.nodes,
