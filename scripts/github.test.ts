@@ -1,4 +1,4 @@
-import { RefreshError } from './refreshError';
+import { RefreshError, StopRefresh } from './refreshError';
 import { describe, expect, spyOn, test } from 'bun:test';
 import { repoActivityToEvents } from './events';
 import { listPublicOwnerRepos, fetchRepoActivity } from './github';
@@ -221,6 +221,22 @@ test('rejects HTTP errors with valid data and invalid JSON without exposing upst
       expect(String(result)).not.toContain('private marker');
     }
     expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test('stops on denied requests even without rate headers', async () => {
+  const request = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected'));
+  try {
+    for (const status of [401, 403]) {
+      request.mockResolvedValueOnce(
+        Response.json({ errors: [{ type: 'RATE_LIMITED' }] }, { status }),
+      );
+      await expect(fetchRepoActivity('fake', repo.full_name, limits)).rejects.toBeInstanceOf(
+        StopRefresh,
+      );
+    }
   } finally {
     request.mockRestore();
   }

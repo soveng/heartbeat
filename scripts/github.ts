@@ -60,6 +60,8 @@ async function githubJson(
     }
     // Only a missing first REST page permits the org-to-user fallback.
     if (!body && response.status === 404) return undefined;
+    if (response.status === 401 || response.status === 403)
+      throw new StopRefresh(`GitHub HTTP ${response.status}`);
     if (!response.ok) throw new RefreshError(`GitHub HTTP ${response.status}`);
     return await response.json();
   } catch (error) {
