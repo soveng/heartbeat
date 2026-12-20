@@ -6,6 +6,19 @@ import { listPublicOwnerRepos } from './github';
 export const DEFAULT_PROJECTS_JSON_URL =
   'https://raw.githubusercontent.com/soveng/website/master/content/projects.json';
 
+// Review intentional removals alongside changes to the website catalog.
+const REQUIRED_COHORTS = [
+  'SEC-01',
+  'SEC-02',
+  'SEC-03',
+  'SEC-04',
+  'SEC-05',
+  'SEC-06',
+  'SEC-07',
+  'SEC-08',
+];
+const REQUIRED_OWNERS = ['totemize', 'beacon21m', 'Routstr'];
+
 const LinkSchema = z.object({
   link: z.string().optional().nullable(),
 });
@@ -138,6 +151,14 @@ export async function buildRepoGroupsFromProjects(
     }
   }
 
+  if (options.source === DEFAULT_PROJECTS_JSON_URL) {
+    const missing = [
+      ...REQUIRED_COHORTS.filter((group) => !groups.has(group)),
+      ...REQUIRED_OWNERS.filter((owner) => !ownerCache.has(owner.toLowerCase())),
+    ];
+    if (missing.length)
+      throw new RefreshError(`Default catalog missing GitHub targets for ${missing.join(', ')}`);
+  }
   if (!groups.size) throw new RefreshError('Catalog contains no GitHub projects');
   for (const owner of options.additionalOwners ?? []) {
     seenGroups.add(owner);

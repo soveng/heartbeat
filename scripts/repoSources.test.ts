@@ -6,6 +6,7 @@ import {
   DEFAULT_PROJECTS_JSON_URL,
   buildRepoGroupsFromProjects,
   githubReferenceFromUrl,
+  loadRepoConfig,
   loadShowcaseProjects,
   type GithubOwnerRepoLister,
   type ShowcaseProject,
@@ -159,6 +160,51 @@ test('blocks empty and unresolved catalogs before adding soveng', async () => {
       ),
     ).rejects.toThrow();
     expect(owners).not.toContain('soveng');
+  }
+});
+
+test('requires represented cohorts and owner references only in the default catalog', async () => {
+  const projects: ShowcaseProject[] = [
+    { name: 'site', cohort: 'SEC-00' },
+    ...Array.from({ length: 9 }, (_, i) => ({
+      name: 'project',
+      cohort: 'SEC-0' + (i + 1),
+      link: 'https://github.com/org/project' + i,
+    })),
+    ...['totemize', 'beacon21m', 'ROUTSTR'].map((owner) => ({
+      name: owner,
+      cohort: 'SEC-01',
+      link: 'https://github.com/' + owner,
+    })),
+  ];
+  const owners: string[] = [];
+  const listOwnerRepos = async (owner: string) => {
+    owners.push(owner);
+    return [owner + '/repo'];
+  };
+  const request = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected'));
+  const load = (records: ShowcaseProject[], projectsSource = DEFAULT_PROJECTS_JSON_URL) => {
+    request.mockResolvedValueOnce(Response.json(records));
+    return loadRepoConfig({ projectsSource, listOwnerRepos });
+  };
+  try {
+    await expect(load(projects.filter((p) => p.cohort !== 'SEC-08'))).rejects.toThrow('SEC-08');
+    await expect(
+      load(projects.map((p) => (p.cohort === 'SEC-02' ? { ...p, link: undefined } : p))),
+    ).rejects.toThrow('SEC-02');
+    for (const name of ['totemize', 'beacon21m', 'ROUTSTR']) {
+      const lost = projects.map((p) => (p.name === name ? { ...p, link: p.link + '/single' } : p));
+      await expect(load(lost)).rejects.toThrow(new RegExp(name, 'i'));
+    }
+    expect(owners).not.toContain('soveng');
+    const healthy = await load(projects);
+    expect(healthy.emptyGroups).toEqual(['SEC-00']);
+    expect(healthy.groups['SEC-09']).toEqual(['org/project8']);
+    expect(healthy.ownerCount).toBe(4);
+    const override = await load([projects[1]], 'https://example.test/catalog.json');
+    expect(override.repos).toEqual(['org/project0', 'soveng/repo']);
+  } finally {
+    request.mockRestore();
   }
 });
 
