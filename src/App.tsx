@@ -3,7 +3,7 @@ import { useEventSnapshot } from './lib/useEventSnapshot';
 import { useUrlFilters } from './lib/useUrlFilters';
 import {
   filterEvents,
-  matchesRepo,
+  matchRepoNames,
   reposInGroups,
   resolveRepoSelection,
   toggleRepoSelection,
@@ -34,6 +34,15 @@ export function App() {
     return () => ro.disconnect();
   }, [data]);
 
+  const { repoNames, totals } = useMemo(() => {
+    const repoNames = new Set(data?.repos);
+    const totals: Record<string, number> = {};
+    for (const event of data?.events ?? []) {
+      repoNames.add(event.repo);
+      totals[event.type] = (totals[event.type] ?? 0) + 1;
+    }
+    return { repoNames, totals };
+  }, [data]);
   const groupRepos = useMemo(
     () => (data ? reposInGroups(data.groups, filters.groups) : null),
     [data, filters.groups],
@@ -44,32 +53,27 @@ export function App() {
     [filters.repos, aliases],
   );
   const matchingRepos = useMemo(
-    () => data?.repos.filter((repo) => matchesRepo(repo, groupRepos, query)) ?? [],
-    [data, groupRepos, query],
+    () => matchRepoNames(repoNames, groupRepos, query, aliases),
+    [repoNames, groupRepos, query, aliases],
+  );
+  const repoChips = useMemo(
+    () => data?.repos.filter((repo) => !matchingRepos || matchingRepos.has(repo)) ?? [],
+    [data, matchingRepos],
   );
   const criteria = useMemo(
     () => ({
-      groupRepos,
+      matchingRepos,
       repoSelection,
       typeSelection: filters.types,
       actorSelection: filters.devs,
-      repoQuery: query,
     }),
-    [groupRepos, repoSelection, filters.types, filters.devs, query],
+    [matchingRepos, repoSelection, filters.types, filters.devs],
   );
   const filtered = useMemo(
     () => (data ? filterEvents(data.events, criteria) : []),
     [data, criteria],
   );
   const pagingKey = useMemo(() => filterKey(criteria), [criteria]);
-  const totals = useMemo(
-    () =>
-      data?.events.reduce<Record<string, number>>((counts, event) => {
-        counts[event.type] = (counts[event.type] ?? 0) + 1;
-        return counts;
-      }, {}) ?? {},
-    [data],
-  );
   const onSelectRepo = useCallback((repo: string) => update({ repos: new Set([repo]) }), [update]);
   const onSelectActor = useCallback(
     (actor: string) => update({ devs: new Set([actor]) }),
@@ -122,7 +126,7 @@ export function App() {
         <FilterBar
           repos={data.repos}
           groups={data.groups}
-          filteredRepos={matchingRepos}
+          filteredRepos={repoChips}
           groupFilter={control('groups')}
           repoFilter={{
             ...control('repos'),

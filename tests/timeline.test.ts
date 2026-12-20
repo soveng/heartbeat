@@ -64,14 +64,13 @@ test('keeps full UTC day totals when a page ends mid-day', () => {
 
 test('paging identity ignores selection order and preserves active empty group unions', () => {
   const base = {
-    groupRepos: null,
+    matchingRepos: null,
     repoSelection: null,
-    repoQuery: '',
     typeSelection: null,
     actorSelection: null,
   };
   expect(filterKey({ ...base, actorSelection: new Set(['alice', 'bob']) })).toBe(
     filterKey({ ...base, actorSelection: new Set(['bob', 'alice']) }),
   );
-  expect(filterKey({ ...base, groupRepos: new Set() })).not.toBe(filterKey(base));
+  expect(filterKey({ ...base, matchingRepos: new Set() })).not.toBe(filterKey(base));
 });

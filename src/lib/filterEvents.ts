@@ -1,11 +1,10 @@
 import type { Event } from '../types';
 
 export type EventFilters = {
-  groupRepos: ReadonlySet<string> | null;
+  matchingRepos: ReadonlySet<string> | null;
   repoSelection: ReadonlySet<string> | null;
   typeSelection: ReadonlySet<string> | null;
   actorSelection: ReadonlySet<string> | null;
-  repoQuery: string;
 };
 
 export function reposInGroups(
@@ -45,18 +44,28 @@ export function toggleRepoSelection(
   return next.size ? next : null;
 }
 
-export function matchesRepo(
-  repo: string,
+export function matchRepoNames(
+  repos: Iterable<string>,
   groupRepos: ReadonlySet<string> | null,
   query: string,
-): boolean {
-  return (!groupRepos || groupRepos.has(repo)) && (!query || repo.toLowerCase().includes(query));
+  aliases: Record<string, string> | undefined,
+): ReadonlySet<string> | null {
+  if (!query) return groupRepos;
+
+  const matches = new Set<string>();
+  const addMatch = (name: string, repo: string) => {
+    if ((!groupRepos || groupRepos.has(repo)) && name.toLowerCase().includes(query)) {
+      matches.add(repo);
+    }
+  };
+  for (const repo of repos) addMatch(repo, repo);
+  for (const [alias, repo] of Object.entries(aliases ?? {})) addMatch(alias, repo);
+  return matches;
 }
 
 export function filterEvents(events: Event[], filters: EventFilters): Event[] {
   if (
-    !filters.groupRepos &&
-    !filters.repoQuery &&
+    !filters.matchingRepos &&
     !filters.repoSelection &&
     !filters.typeSelection &&
     !filters.actorSelection
@@ -66,7 +75,7 @@ export function filterEvents(events: Event[], filters: EventFilters): Event[] {
 
   return events.filter(
     (event) =>
-      matchesRepo(event.repo, filters.groupRepos, filters.repoQuery) &&
+      (!filters.matchingRepos || filters.matchingRepos.has(event.repo)) &&
       (!filters.repoSelection || filters.repoSelection.has(event.repo)) &&
       (!filters.typeSelection || filters.typeSelection.has(event.type)) &&
       (!filters.actorSelection || filters.actorSelection.has(event.actor)),

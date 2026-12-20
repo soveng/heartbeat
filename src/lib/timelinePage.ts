@@ -38,10 +38,9 @@ export function timelinePage(
 export function filterKey(filters: EventFilters): string {
   const sorted = (selection: ReadonlySet<string> | null) => selection && [...selection].sort();
   return JSON.stringify([
-    sorted(filters.groupRepos),
+    sorted(filters.matchingRepos),
     sorted(filters.repoSelection),
     sorted(filters.typeSelection),
     sorted(filters.actorSelection),
-    filters.repoQuery,
   ]);
 }

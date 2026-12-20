@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   filterEvents,
+  matchRepoNames,
   reposInGroups,
   resolveRepoSelection,
   toggleRepoSelection,
@@ -30,12 +31,13 @@ const events: Event[] = [
   },
 ];
 
+const repoNames = events.map(({ repo }) => repo);
+
 describe('filterEvents', () => {
   test('filters by repo query without requiring serialized repo selections', () => {
     expect(
       filterEvents(events, {
-        repoQuery: 'heart',
-        groupRepos: null,
+        matchingRepos: matchRepoNames(repoNames, null, 'heart', undefined),
         repoSelection: null,
         typeSelection: null,
         actorSelection: null,
@@ -46,8 +48,7 @@ describe('filterEvents', () => {
   test('keeps explicit repo selections independent from repo query', () => {
     expect(
       filterEvents(events, {
-        repoQuery: '',
-        groupRepos: null,
+        matchingRepos: null,
         repoSelection: new Set(['soveng/website']),
         typeSelection: null,
         actorSelection: null,
@@ -58,8 +59,12 @@ describe('filterEvents', () => {
   test('combines query and group filters', () => {
     expect(
       filterEvents(events, {
-        repoQuery: 'soveng',
-        groupRepos: new Set(['soveng/heartbeat']),
+        matchingRepos: matchRepoNames(
+          repoNames,
+          new Set(['soveng/heartbeat']),
+          'soveng',
+          undefined,
+        ),
         repoSelection: null,
         typeSelection: null,
         actorSelection: null,
@@ -77,9 +82,8 @@ test('unions groups safely, then intersects selections while retaining event ord
 
   expect(
     filterEvents(events, {
-      groupRepos,
+      matchingRepos: groupRepos,
       repoSelection: new Set(['soveng/heartbeat', 'soveng/website']),
-      repoQuery: '',
       typeSelection: null,
       actorSelection: null,
     }).map((event) => event.id),
@@ -88,9 +92,8 @@ test('unions groups safely, then intersects selections while retaining event ord
   const unknown = reposInGroups({}, new Set(['constructor']));
   expect(
     filterEvents(events, {
-      groupRepos: unknown,
+      matchingRepos: unknown,
       repoSelection: null,
-      repoQuery: '',
       typeSelection: null,
       actorSelection: null,
     }),
@@ -115,4 +118,25 @@ test('deselects canonical and aliased spellings using the same repo chip', () =>
   expect(toggleRepoSelection(null, 'soveng/heartbeat', aliases)).toEqual(
     new Set(['soveng/heartbeat']),
   );
+});
+
+test('old repo query names match canonical chips and rows within selected groups', () => {
+  const aliases = { 'old/Heartbeat': 'soveng/heartbeat' };
+  const groups = { active: ['soveng/heartbeat', 'soveng/website'], website: ['soveng/website'] };
+  const groupRepos = reposInGroups(groups, new Set(['active']));
+  const matchingRepos = matchRepoNames(repoNames, groupRepos, 'old/heart', aliases);
+  const repoSelection = resolveRepoSelection(new Set(['old/Heartbeat']), aliases);
+
+  expect(matchingRepos).toEqual(new Set(['soveng/heartbeat']));
+  expect(
+    filterEvents(events, {
+      matchingRepos,
+      repoSelection,
+      typeSelection: null,
+      actorSelection: null,
+    }).map(({ id }) => id),
+  ).toEqual(['soveng/heartbeat:commit:1']);
+  expect(
+    matchRepoNames(repoNames, reposInGroups(groups, new Set(['website'])), 'old/heart', aliases),
+  ).toEqual(new Set());
 });
