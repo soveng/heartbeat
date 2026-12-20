@@ -240,31 +240,33 @@ export function App() {
           </>
         )}
       </main>
-      <footer className="space-y-1 border-t border-rule px-3 py-4 text-xs text-muted">
-        {data && (
-          <>
-            <p>
-              {fmt(data.events.length)} total events
-              {statParts.length > 0 ? ` · ${statParts.join(', ')}` : ''}
-            </p>
-            {catalogStatus && <p>catalog {catalogStatus}</p>}
-          </>
-        )}
-        <nav aria-label="Project links" className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
-          <a href="https://soveng.com/projects/" className="text-bone">
-            Project archive
-          </a>
-          <a
-            href="https://github.com/soveng/website/edit/master/content/projects.json"
-            className="text-bone"
-          >
-            Edit project catalog
-          </a>
-          <a href="https://github.com/soveng/heartbeat" className="text-bone">
-            Heartbeat source
-          </a>
-        </nav>
-      </footer>
+      {snapshot.status !== 'loading' && (
+        <footer className="space-y-1 border-t border-rule px-3 py-4 text-xs text-muted">
+          {data && (
+            <>
+              <p>
+                {fmt(data.events.length)} total events
+                {statParts.length > 0 ? ` · ${statParts.join(', ')}` : ''}
+              </p>
+              {catalogStatus && <p>catalog {catalogStatus}</p>}
+            </>
+          )}
+          <nav aria-label="Project links" className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
+            <a href="https://soveng.com/projects/" className="text-bone">
+              Project archive
+            </a>
+            <a
+              href="https://github.com/soveng/website/edit/master/content/projects.json"
+              className="text-bone"
+            >
+              Edit project catalog
+            </a>
+            <a href="https://github.com/soveng/heartbeat" className="text-bone">
+              Heartbeat source
+            </a>
+          </nav>
+        </footer>
+      )}
     </div>
   );
 }
