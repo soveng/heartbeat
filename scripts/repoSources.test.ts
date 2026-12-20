@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { listPublicOwnerRepos } from './github';
 import {
   DEFAULT_PROJECTS_JSON_URL,
   buildRepoGroupsFromProjects,
@@ -51,6 +52,30 @@ describe('githubReferenceFromUrl', () => {
 });
 
 describe('buildRepoGroupsFromProjects', () => {
+  test('identifies failing catalog, owner and page without exposing provider details', async () => {
+    const request = spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('marker'))
+      .mockResolvedValueOnce(
+        Response.json(
+          [{ full_name: 'org/one', private: false, archived: false, visibility: 'public' }],
+          {
+            headers: { Link: '<https://example.invalid/>; rel="next"' },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json([{ full_name: 'marker' }]));
+    try {
+      await expect(
+        buildRepoGroupsFromProjects(
+          [{ name: 'other' }, { name: 'marker', link: 'https://github.com/marker?query=marker' }],
+          (owner) => listPublicOwnerRepos(owner, { token: 'fake' }),
+        ),
+      ).rejects.toThrow(/^Catalog record #2: Owner #1: orgs page 2: Invalid owner repositories$/);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   test('builds SEC groups, expands owners, dedupes repos, and reports skipped links', async () => {
     const projects: ShowcaseProject[] = [
       {
@@ -92,9 +117,7 @@ describe('buildRepoGroupsFromProjects', () => {
     expect(config.groups.soveng).toEqual(['soveng/heartbeat', 'soveng/website']);
     expect(config.emptyGroups).toEqual(['SEC-07']);
     expect(config.repos.filter((repo) => repo === 'cashubtc/nuts')).toHaveLength(1);
-    expect(config.skipped).toContainEqual(
-      expect.objectContaining({ cohort: 'SEC-07', project: 'Site-only project' }),
-    );
+    expect(config.skippedLinkCount).toBe(1);
   });
 });
 
@@ -182,7 +205,7 @@ describe('loadShowcaseProjects', () => {
       for (const malformed of ['[', '[]', '[{}]']) {
         await writeFile(path, malformed);
         await expect(loadShowcaseProjects(path)).rejects.toThrow(
-          /^Cannot read or parse local catalog$/,
+          /^(Cannot read or parse local catalog|Invalid or empty catalog|Invalid catalog record #1)$/,
         );
       }
     } finally {

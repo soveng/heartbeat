@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { CurrentDatasetSchema, type CatalogCoverage, type Event } from '../src/types';
 import {
   fetchRepoActivity,
+  githubToken,
   type RepoFetchLimits,
   type FetchedActivity,
   type Connection,
@@ -45,7 +46,7 @@ export class UnhealthyFetchError extends RefreshError {
 }
 
 export function getToken(env: Record<string, string | undefined> = process.env): string {
-  const token = env.GITHUB_TOKEN ?? env.GH_TOKEN;
+  const token = githubToken(env);
   if (!token) throw new RefreshError('GITHUB_TOKEN (or GH_TOKEN) is required to run the fetcher.');
   return token;
 }
@@ -59,7 +60,7 @@ function catalogCoverage(config: RepoGroupConfig): CatalogCoverage {
   return {
     source: config.source,
     projectCount: config.projectCount,
-    skippedLinkCount: config.skipped.length,
+    skippedLinkCount: config.skippedLinkCount,
     emptyGroups: config.emptyGroups,
     groupCounts,
   };
@@ -110,10 +111,14 @@ export async function buildDatasetFromConfig(
     ownersRequested: config.ownerCount,
     ownersResolved: config.ownerCount,
   };
-  let reason = 'No repositories requested';
-  for (const repo of config.repos) {
+  // Keep one location per cause and always include the reason collection stopped.
+  const failures = new Map<string, number>();
+  function record(position: number, reason: string, stopped = false) {
+    if ((failures.size < 3 || stopped) && !failures.has(reason)) failures.set(reason, position);
+  }
+  for (const [index, repo] of config.repos.entries()) {
     if (signal?.aborted) {
-      reason = 'Refresh cancelled or timed out';
+      record(index + 1, 'Refresh cancelled or timed out before request', true);
       break;
     }
     health.unattempted--;
@@ -121,19 +126,21 @@ export async function buildDatasetFromConfig(
       const activity = await options.fetchActivity(repo, LIMITS);
       if (!activity) {
         health.missing++;
-        reason = 'Repository not found or inaccessible';
+        record(index + 1, 'Repository not found or inaccessible');
         continue;
       }
       mergeActivity(repositories, repo, activity);
       health.successful++;
     } catch (error) {
       health.failed++;
-      reason = failureReason(error);
+      record(index + 1, failureReason(error), error instanceof StopRefresh);
       if (error instanceof StopRefresh) break;
     }
   }
-  if (!health.requested || health.successful !== health.requested)
-    throw new UnhealthyFetchError(health, reason);
+  if (!health.requested || health.successful !== health.requested) {
+    const details = [...failures].map(([reason, position]) => `Activity #${position}: ${reason}`);
+    throw new UnhealthyFetchError(health, details.join('. ') || 'No repositories requested');
+  }
 
   const end = generatedAt.toISOString();
   const cutoff = new Date(generatedAt.getTime() - WINDOW_DAYS * 86_400_000).toISOString();

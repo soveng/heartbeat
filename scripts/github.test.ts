@@ -8,6 +8,28 @@ const fullPage = Array.from({ length: 100 }, (_, i) => ({ ...repo, full_name: 'o
 const missing = () => new Response(null, { status: 404 });
 
 describe('listPublicOwnerRepos', () => {
+  test('follows a short page with a next relation only through the configured endpoint', async () => {
+    const request = spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('marker'))
+      .mockResolvedValueOnce(
+        Response.json([repo], {
+          headers: { Link: '<https://example.invalid/?secret=marker>; rel="next"' },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json([{ ...repo, full_name: 'org/another' }]));
+    try {
+      expect(await listPublicOwnerRepos('org', { token: 'fake' })).toEqual([
+        'org/another',
+        'org/project',
+      ]);
+      expect(request.mock.calls[1][0]).toBe(
+        'https://api.github.com/orgs/org/repos?per_page=100&page=2',
+      );
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   test('reads pages of 100 plus remainder after initial org fallback', async () => {
     const request = spyOn(globalThis, 'fetch')
       .mockRejectedValue(new Error('unexpected call'))
@@ -175,7 +197,7 @@ test('stops requests on HTTP and GraphQL rate signals, then recovers', async () 
       Response.json(fullPage, { headers: { 'retry-after': 'hidden' } }),
     );
     await expect(listPublicOwnerRepos('org', { token: 'fake' })).rejects.toThrow(
-      /^GitHub rate limit$/,
+      /^orgs page 1: GitHub rate limit$/,
     );
     await expect(
       fetchRepoActivity('fake', repo.full_name, limits, AbortSignal.abort()),

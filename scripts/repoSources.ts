@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { RefreshError, requestSignal } from './refreshError';
+import { failureReason, RefreshError, requestSignal } from './refreshError';
 import { listPublicOwnerRepos } from './github';
 
 export const DEFAULT_PROJECTS_JSON_URL =
@@ -26,20 +26,13 @@ export type GithubOwnerRepoLister = (owner: string) => Promise<string[]>;
 export type GithubReference =
   | { type: 'repo'; repo: string }
   | { type: 'owner'; owner: string }
-  | { type: 'skip'; reason: string };
-
-export type SkippedProjectLink = {
-  cohort: string;
-  project: string;
-  url: string;
-  reason: string;
-};
+  | { type: 'skip' };
 
 export type RepoGroupConfig = {
   repos: string[];
   groups: Record<string, string[]>;
   emptyGroups: string[];
-  skipped: SkippedProjectLink[];
+  skippedLinkCount: number;
   source: string;
   projectCount: number;
   ownerCount: number;
@@ -75,10 +68,10 @@ export function githubReferenceFromUrl(rawUrl: string): GithubReference {
   try {
     url = new URL(rawUrl.trim());
   } catch {
-    return { type: 'skip', reason: 'invalid_url' };
+    return { type: 'skip' };
   }
 
-  if (!githubHostname(url.hostname)) return { type: 'skip', reason: 'not_github' };
+  if (!githubHostname(url.hostname)) return { type: 'skip' };
 
   try {
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
@@ -109,7 +102,7 @@ export async function buildRepoGroupsFromProjects(
 ): Promise<RepoGroupConfig> {
   const groups = new Map<string, Set<string>>();
   const seenGroups = new Set<string>();
-  const skipped: SkippedProjectLink[] = [];
+  let skippedLinkCount = 0;
   const ownerCache = new Map<string, string[]>();
 
   function addRepo(group: string, repo: string) {
@@ -120,23 +113,27 @@ export async function buildRepoGroupsFromProjects(
 
   async function addOwner(owner: string, group: string) {
     const key = owner.toLowerCase();
-    const repos = ownerCache.get(key) ?? (await listOwnerRepos(owner));
-    if (repos.length === 0) throw new RefreshError('Required owner has no eligible repositories');
-    ownerCache.set(key, repos);
-    for (const repo of repos) addRepo(group, repo);
+    try {
+      const repos = ownerCache.get(key) ?? (await listOwnerRepos(owner));
+      if (!repos.length) throw new RefreshError('Required owner has no eligible repositories');
+      ownerCache.set(key, repos);
+      for (const repo of repos) addRepo(group, repo);
+    } catch (error) {
+      throw new RefreshError(`Owner #${ownerCache.size + 1}: ${failureReason(error)}`);
+    }
   }
 
-  for (const project of projects) {
+  for (const [index, project] of projects.entries()) {
     const cohort = project.cohort ?? 'unknown';
     seenGroups.add(cohort);
     for (const rawLink of projectLinks(project)) {
-      const ref = githubReferenceFromUrl(rawLink);
-      if (ref.type === 'repo') {
-        addRepo(cohort, ref.repo);
-      } else if (ref.type === 'owner') {
-        await addOwner(ref.owner, cohort);
-      } else {
-        skipped.push({ cohort, project: project.name, url: rawLink, reason: ref.reason });
+      try {
+        const ref = githubReferenceFromUrl(rawLink);
+        if (ref.type === 'repo') addRepo(cohort, ref.repo);
+        else if (ref.type === 'owner') await addOwner(ref.owner, cohort);
+        else skippedLinkCount++;
+      } catch (error) {
+        throw new RefreshError(`Catalog record #${index + 1}: ${failureReason(error)}`);
       }
     }
   }
@@ -162,7 +159,7 @@ export async function buildRepoGroupsFromProjects(
     repos: [...allRepos].sort(compareIds),
     groups: sortedGroups,
     emptyGroups: [...seenGroups].filter((group) => !sortedGroups[group]).sort(compareIds),
-    skipped,
+    skippedLinkCount,
     source: options.source ?? 'inline',
     projectCount: projects.length,
     ownerCount: ownerCache.size,
@@ -195,10 +192,13 @@ export async function loadShowcaseProjects(
   const signal = requestSignal(run);
   try {
     const raw = await readProjectsSource(resolvedSource, signal);
-    return {
-      source: label,
-      projects: ShowcaseProjectsSchema.parse(JSON.parse(raw)),
-    };
+    const result = ShowcaseProjectsSchema.safeParse(JSON.parse(raw));
+    if (!result.success) {
+      const index = result.error.issues[0].path[0];
+      if (typeof index === 'number') throw new RefreshError(`Invalid catalog record #${index + 1}`);
+      throw new RefreshError('Invalid or empty catalog');
+    }
+    return { source: label, projects: result.data };
   } catch (error) {
     if (signal.aborted) throw new RefreshError('Catalog request cancelled or timed out');
     if (error instanceof RefreshError) throw error;

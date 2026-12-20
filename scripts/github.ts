@@ -1,4 +1,4 @@
-import { RefreshError, requestSignal, StopRefresh } from './refreshError';
+import { failureReason, RefreshError, requestSignal, StopRefresh } from './refreshError';
 import { z } from 'zod';
 import {
   CommitSchema,
@@ -23,11 +23,15 @@ type GitHubOptions = {
   signal?: AbortSignal;
 };
 
+export function githubToken(env: Record<string, string | undefined> = process.env) {
+  return env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim();
+}
+
 async function githubJson(
   url: string,
-  { token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN, signal: run }: GitHubOptions,
+  { token = githubToken(), signal: run }: GitHubOptions,
   body?: string,
-): Promise<unknown> {
+): Promise<{ data: unknown; hasNext: boolean } | undefined> {
   const signal = requestSignal(run);
   try {
     signal.throwIfAborted();
@@ -51,9 +55,9 @@ async function githubJson(
       response.headers.get('x-ratelimit-remaining') === '0'
     ) {
       const when =
-        retry && /^\d+$/.test(retry)
+        retry && /^\d{1,10}$/.test(retry)
           ? ' retry after ' + retry + 's'
-          : reset && /^\d+$/.test(reset)
+          : reset && /^\d{1,10}$/.test(reset)
             ? ' reset at epoch ' + reset
             : '';
       throw new StopRefresh('GitHub rate limit' + when);
@@ -63,7 +67,10 @@ async function githubJson(
     if (response.status === 401 || response.status === 403)
       throw new StopRefresh(`GitHub HTTP ${response.status}`);
     if (!response.ok) throw new RefreshError(`GitHub HTTP ${response.status}`);
-    return await response.json();
+    return {
+      data: await response.json(),
+      hasNext: /;\s*rel="?next"?(?:[,;\s]|$)/i.test(response.headers.get('link') ?? ''),
+    };
   } catch (error) {
     if (signal.aborted) throw new StopRefresh('GitHub request cancelled or timed out');
     if (error instanceof RefreshError) throw error;
@@ -79,17 +86,24 @@ async function fetchOwnerReposFromEndpoint(
   const repos: string[] = [];
   for (let page = 1; ; page += 1) {
     const url = `https://api.github.com/${endpoint}/${encodeURIComponent(owner)}/repos?per_page=100&page=${page}`;
-    const data = await githubJson(url, options);
-    if (data === undefined) {
-      if (page === 1) return null;
-      throw new RefreshError(`Missing owner page ${page}`);
+    try {
+      const response = await githubJson(url, options);
+      if (!response) {
+        if (page === 1) return null;
+        throw new RefreshError('Required owner page not found');
+      }
+      const batch = GithubRepoListSchema.safeParse(response.data);
+      if (!batch.success) throw new RefreshError('Invalid owner repositories');
+      for (const repo of batch.data) {
+        if (!repo.private && repo.visibility === 'public' && !repo.archived)
+          repos.push(repo.full_name);
+      }
+      // Always construct the next page here. Never send credentials to a Link target.
+      if (batch.data.length < 100 && !response.hasNext) break;
+    } catch (error) {
+      const Failure = error instanceof StopRefresh ? StopRefresh : RefreshError;
+      throw new Failure(`${endpoint} page ${page}: ${failureReason(error)}`);
     }
-    const batch = GithubRepoListSchema.parse(data);
-    for (const repo of batch) {
-      if (!repo.private && repo.visibility === 'public' && !repo.archived)
-        repos.push(repo.full_name);
-    }
-    if (batch.length < 100) break;
   }
   return repos;
 }
@@ -100,7 +114,7 @@ export async function listPublicOwnerRepos(
 ): Promise<string[]> {
   const orgRepos = await fetchOwnerReposFromEndpoint('orgs', owner, options);
   const repos = orgRepos ?? (await fetchOwnerReposFromEndpoint('users', owner, options));
-  if (!repos) throw new RefreshError('Required GitHub owner not found');
+  if (!repos) throw new RefreshError('users page 1: Required GitHub owner not found');
   return [...new Set(repos)].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
@@ -239,9 +253,10 @@ export async function fetchRepoActivity(
 ): Promise<FetchedActivity | null> {
   const [owner, name] = repoName.split('/');
   const body = JSON.stringify({ query: REPO_QUERY, variables: { owner, name, ...limits } });
-  const result = GraphqlResult.parse(
-    await githubJson('https://api.github.com/graphql', { token, signal }, body),
-  );
+  const response = await githubJson('https://api.github.com/graphql', { token, signal }, body);
+  const envelope = GraphqlResult.safeParse(response?.data);
+  if (!envelope.success) throw new RefreshError('Invalid GitHub GraphQL response');
+  const result = envelope.data;
   if (result.errors) {
     if (result.errors.some((error) => error.type === 'RATE_LIMITED'))
       throw new StopRefresh('GitHub rate limit');

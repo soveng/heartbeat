@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { UnhealthyFetchError, writeSnapshot, buildDatasetFromConfig, getToken } from './fetch';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { StopRefresh } from './refreshError';
+import { RefreshError, StopRefresh } from './refreshError';
 import type { FetchedActivity } from './github';
 import type { RepoGroupConfig } from './repoSources';
 
@@ -12,7 +12,7 @@ const config: RepoGroupConfig = {
   repos: ['owner/a', 'owner/b'],
   groups: { 'SEC-01': ['owner/a', 'owner/b'] },
   emptyGroups: ['SEC-00'],
-  skipped: [],
+  skippedLinkCount: 0,
   source: 'test',
   ownerCount: 0,
   projectCount: 2,
@@ -42,6 +42,7 @@ describe('getToken', () => {
   test('requires a GitHub token and accepts GH_TOKEN fallback', () => {
     expect(() => getToken({})).toThrow('GITHUB_TOKEN (or GH_TOKEN) is required');
     expect(getToken({ GH_TOKEN: 'fallback' })).toBe('fallback');
+    expect(getToken({ GITHUB_TOKEN: ' ', GH_TOKEN: 'fallback' })).toBe('fallback');
     expect(getToken({ GITHUB_TOKEN: 'primary', GH_TOKEN: 'fallback' })).toBe('primary');
   });
 });
@@ -49,6 +50,45 @@ describe('getToken', () => {
 const active = (repo: string) => activity(repo, '2026-05-09T00:00:00Z');
 
 describe('buildDatasetFromConfig', () => {
+  test('reports distinct request positions without logging repo names or raw errors', async () => {
+    for (const [index, missing] of config.repos.entries()) {
+      await expect(
+        buildDatasetFromConfig(config, {
+          generatedAt,
+          fetchActivity: async (repo) => (repo === missing ? null : active(repo)),
+        }),
+      ).rejects.toThrow(`Activity #${index + 1}: Repository not found or inaccessible`);
+    }
+    const repos = Array.from({ length: 8 }, (_, i) => 'marker/project' + i);
+    await expect(
+      buildDatasetFromConfig(
+        { ...config, repos },
+        {
+          generatedAt,
+          fetchActivity: async (repo) => {
+            switch (repos.indexOf(repo)) {
+              case 0:
+                throw new RefreshError('GitHub GraphQL error');
+              case 3:
+                throw new Error('marker');
+              case 4:
+                throw new RefreshError('GitHub HTTP 502');
+              case 5:
+                throw new StopRefresh('GitHub rate limit retry after 60s');
+              default:
+                return null;
+            }
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      message:
+        'Incomplete refresh (0/8 successful, 2 missing, 4 failed, 2 unattempted). ' +
+        'Activity #1: GitHub GraphQL error. Activity #2: Repository not found or inaccessible. ' +
+        'Activity #4: Refresh failed. Activity #6: GitHub rate limit retry after 60s',
+    });
+  });
+
   test('requires complete coverage for all sixteen pairs', async () => {
     const states = ['active', 'quiet', 'missing', 'error'];
     for (const a of states)

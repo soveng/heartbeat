@@ -13,6 +13,6 @@ console.log(
 for (const [group, repos] of Object.entries(config.groups)) {
   console.log(`  ${group}: ${repos.length} repo(s)`);
 }
-if (config.skipped.length > 0) {
-  console.log(`Skipped ${config.skipped.length} non-repo link(s)`);
+if (config.skippedLinkCount > 0) {
+  console.log(`Skipped ${config.skippedLinkCount} non-repo link(s)`);
 }
