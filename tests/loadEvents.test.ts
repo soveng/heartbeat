@@ -12,11 +12,12 @@ test('loads a quiet legacy snapshot and keeps coverage unknown', async () => {
   const { signal } = new AbortController();
   const result = await loadEvents(signal, async (url, init) => {
     expect(url).toBe('/data/events.json');
-    expect(init).toEqual({ cache: 'no-cache', signal });
+    expect(init.cache).toBe('no-cache');
+    expect(init.signal?.aborted).toBe(false);
     return Response.json(legacy);
   });
 
-  expect(result).toMatchObject({ status: 'quiet', coverage: 'unknown', data: legacy });
+  expect(result).toEqual({ status: 'quiet', data: { ...legacy, groups: {} } });
 });
 
 test('distinguishes network and HTTP failures from malformed data, then retries', async () => {
@@ -25,15 +26,19 @@ test('distinguishes network and HTTP failures from malformed data, then retries'
     throw new Error('network unavailable');
   });
   const http = await loadEvents(signal, async () => new Response(null, { status: 404 }));
+  const damagedBody = new ReadableStream({
+    start(controller) {
+      controller.error(new Error('connection reset'));
+    },
+  });
+  const truncated = await loadEvents(signal, async () => new Response(damagedBody));
   const invalidJson = await loadEvents(signal, async () => new Response('{'));
   const invalidShape = await loadEvents(signal, async () => Response.json({ events: [] }));
   const recovered = await loadEvents(signal, async () => Response.json(legacy));
 
-  expect(network).toMatchObject({ status: 'request-failure', message: 'network unavailable' });
-  expect(http).toMatchObject({
-    status: 'request-failure',
-    message: expect.stringContaining('404'),
-  });
+  expect(network).toEqual({ status: 'request-failure' });
+  expect(http).toEqual({ status: 'request-failure' });
+  expect(truncated).toEqual({ status: 'request-failure' });
   expect(invalidJson.status).toBe('malformed');
   expect(invalidShape.status).toBe('malformed');
   expect(recovered.status).toBe('quiet');
@@ -42,12 +47,18 @@ test('distinguishes network and HTTP failures from malformed data, then retries'
 test('ignores late replies from cancelled requests', async () => {
   const cancelled = new AbortController();
   const response = Promise.withResolvers<Response>();
-  const pending = loadEvents(cancelled.signal, () => response.promise);
+  let requestSignal: RequestInit['signal'];
+  const pending = loadEvents(cancelled.signal, (_, init) => {
+    requestSignal = init.signal;
+    return response.promise;
+  });
 
+  expect(requestSignal?.aborted).toBe(false);
   cancelled.abort();
+  expect(requestSignal?.aborted).toBe(true);
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   const current = await loadEvents(new AbortController().signal, async () => Response.json(legacy));
   response.resolve(Response.json(legacy));
 
   expect(current.status).toBe('quiet');
-  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
 });

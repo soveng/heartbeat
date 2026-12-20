@@ -22,12 +22,8 @@ export function useEventSnapshot() {
       (result) => {
         if (!controller.signal.aborted) setState(result);
       },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({
-          status: 'request-failure',
-          message: error instanceof Error ? error.message : String(error),
-        });
+      () => {
+        if (!controller.signal.aborted) setState({ status: 'request-failure' });
       },
     );
     return () => controller.abort();

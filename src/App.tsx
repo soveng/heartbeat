@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { EVENT_TYPES, type EventType } from './types';
+import { EVENT_TYPE_META } from './eventTypes';
 import { useEventSnapshot } from './lib/useEventSnapshot';
 import { useUrlFilters } from './lib/useUrlFilters';
 import {
@@ -56,7 +58,7 @@ export function App() {
 
   const { repoNames, totals, duplicateRepoNames } = useMemo(() => {
     const repoNames = new Set(data?.repos);
-    const totals: Record<string, number> = {};
+    const totals: Partial<Record<EventType, number>> = {};
     for (const event of data?.events ?? []) {
       repoNames.add(event.repo);
       totals[event.type] = (totals[event.type] ?? 0) + 1;
@@ -114,16 +116,11 @@ export function App() {
 
   const fmt = (n: number) => n.toLocaleString();
   const statParts: string[] = [];
-  const pushStat = (n: number, singular: string, plural = singular + 's') => {
-    if (n > 0) statParts.push(`${fmt(n)} ${n === 1 ? singular : plural}`);
-  };
-  pushStat(totals.commit ?? 0, 'commit');
-  pushStat(totals.pr_opened ?? 0, 'PR opened', 'PRs opened');
-  pushStat(totals.pr_merged ?? 0, 'PR merged', 'PRs merged');
-  pushStat(totals.pr_closed ?? 0, 'PR closed', 'PRs closed');
-  pushStat(totals.issue_opened ?? 0, 'issue opened', 'issues opened');
-  pushStat(totals.issue_closed ?? 0, 'issue closed', 'issues closed');
-  pushStat(totals.release ?? 0, 'release');
+  for (const type of EVENT_TYPES) {
+    const total = totals[type];
+    const { label, plural } = EVENT_TYPE_META[type];
+    if (total) statParts.push(`${fmt(total)} ${total === 1 ? label : plural}`);
+  }
   const catalogStatus = data?.catalog
     ? `${fmt(data.catalog.projectCount)} project(s) - ${fmt(data.catalog.skippedLinkCount)} skipped link(s) - ${fmt(data.catalog.emptyGroups.length)} empty group(s)`
     : null;
@@ -200,7 +197,9 @@ export function App() {
             Loading activity…
           </p>
         )}
-        {'message' in snapshot && (
+        {(snapshot.status === 'malformed' ||
+          snapshot.status === 'request-failure' ||
+          snapshot.status === 'timeout') && (
           <div className="space-y-3 p-6">
             <p role="status" className="text-red-300">
               {snapshot.status === 'malformed'

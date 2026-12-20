@@ -14,7 +14,11 @@ export const emptyFilters: UrlFilters = {
 export function parseUrlFilters(search: string): UrlFilters {
   const params = new URLSearchParams(search);
   const values = (key: SelectionKey) => {
-    const selection = new Set(params.get(key)?.split(',').filter(Boolean));
+    const versionedKey = `${key}-v1`;
+    const values = params.has(versionedKey)
+      ? params.getAll(versionedKey)
+      : params.get(key)?.split(',').filter(Boolean);
+    const selection = new Set(values);
     return selection.size ? selection : null;
   };
   return {
@@ -31,8 +35,17 @@ export function serializeUrlFilters(href: string, changes: Partial<UrlFilters>):
   for (const key of selectionKeys) {
     const selection = changes[key];
     if (selection === undefined) continue;
-    if (selection?.size) url.searchParams.set(key, [...selection].join(','));
-    else url.searchParams.delete(key);
+    const values = [...(selection ?? [])];
+    const versionedKey = `${key}-v1`;
+    url.searchParams.delete(versionedKey);
+    if (values.some((value) => !value || value.includes(','))) {
+      url.searchParams.delete(key);
+      for (const value of values) url.searchParams.append(versionedKey, value);
+    } else if (values.length) {
+      url.searchParams.set(key, values.join(','));
+    } else {
+      url.searchParams.delete(key);
+    }
   }
   if (changes.q !== undefined) {
     if (changes.q) url.searchParams.set('q', changes.q);

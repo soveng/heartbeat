@@ -14,6 +14,36 @@ test('reads legacy comma lists and escaped values', () => {
     q: ' FIPS ',
   });
   expect(parseUrlFilters('?groups=&repos=,,')).toEqual(emptyFilters);
+  expect(parseUrlFilters('?v=1&groups=one,two&groups=ignored,duplicate').groups).toEqual(
+    new Set(['one', 'two']),
+  );
+});
+
+test('writes comma and literal selection values with versioned keys', () => {
+  const url = serializeUrlFilters(
+    'https://example.test/b/?groups=One,Two&repos=Org%2FRepo&x=one&x=two&v=1#day',
+    { groups: new Set(['One, Two', ' Space ', '']), devs: new Set(['A+B', 'Example, Alex']) },
+  );
+
+  expect(url.searchParams.has('groups')).toBe(false);
+  expect(url.searchParams.getAll('groups-v1')).toEqual(['One, Two', ' Space ', '']);
+  expect(url.searchParams.getAll('devs-v1')).toEqual(['A+B', 'Example, Alex']);
+  expect(url.searchParams.getAll('x')).toEqual(['one', 'two']);
+  expect(url.hash).toBe('#day');
+  expect(parseUrlFilters(url.search)).toEqual({
+    ...emptyFilters,
+    groups: new Set(['One, Two', ' Space ', '']),
+    repos: new Set(['Org/Repo']),
+    devs: new Set(['A+B', 'Example, Alex']),
+  });
+
+  const edited = serializeUrlFilters(url.href, { groups: new Set(['One', 'Two']) });
+  expect(edited.searchParams.has('groups-v1')).toBe(false);
+  expect(edited.searchParams.get('groups')).toBe('One,Two');
+  expect(edited.searchParams.getAll('devs-v1')).toEqual(['A+B', 'Example, Alex']);
+  expect(serializeUrlFilters(edited.href, emptyFilters).href).toBe(
+    'https://example.test/b/?x=one&x=two&v=1#day',
+  );
 });
 
 test('edits one filter without dropping other URL state', () => {
