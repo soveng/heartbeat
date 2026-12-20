@@ -2,28 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FilterBar } from '../src/components/FilterBar';
-import type { FilterControl } from '../src/lib/useUrlSet';
-
-function installWindow() {
-  const fakeWindow = {
-    location: new URL('https://heartbeat.sovereignengineering.io/'),
-    history: {
-      replaceState() {},
-    },
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  Object.defineProperty(globalThis, 'window', {
-    value: fakeWindow,
-    writable: true,
-    configurable: true,
-  });
-}
+import type { FilterControl } from '../src/lib/useUrlFilters';
 
 function filterControl(): FilterControl {
   return {
     selected: null,
-    set() {},
     toggle() {},
     clear() {},
   };
@@ -31,10 +14,10 @@ function filterControl(): FilterControl {
 
 describe('FilterBar', () => {
   test('renders SovEng group filters without legacy brand copy', () => {
-    installWindow();
     const html = renderToStaticMarkup(
       React.createElement(FilterBar, {
         repos: ['soveng/website'],
+        filteredRepos: ['soveng/website'],
         groups: { soveng: ['soveng/website'] },
         groupFilter: filterControl(),
         repoFilter: filterControl(),
@@ -42,6 +25,7 @@ describe('FilterBar', () => {
         actorFilter: filterControl(),
         repoQuery: '',
         setRepoQuery() {},
+        resetFilters() {},
       }),
     );
 

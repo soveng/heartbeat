@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useEventSnapshot } from './lib/useEventSnapshot';
-import { useUrlSet } from './lib/useUrlSet';
-import { useUrlString } from './lib/useUrlString';
-import { filterEvents } from './lib/filterEvents';
+import { useUrlFilters } from './lib/useUrlFilters';
+import {
+  filterEvents,
+  matchesRepo,
+  reposInGroups,
+  resolveRepoSelection,
+  toggleRepoSelection,
+} from './lib/filterEvents';
 import { Timeline } from './components/Timeline';
 import { FilterBar } from './components/FilterBar';
 
@@ -10,11 +15,8 @@ export function App() {
   const { state: snapshot } = useEventSnapshot();
   const data = 'data' in snapshot ? snapshot.data : null;
 
-  const groupFilter = useUrlSet('groups');
-  const repoFilter = useUrlSet('repos');
-  const typeFilter = useUrlSet('types');
-  const actorFilter = useUrlSet('devs');
-  const [repoQuery, setRepoQuery] = useUrlString('q');
+  const { filters, control, update, reset } = useUrlFilters();
+  const query = filters.q.trim().toLowerCase();
 
   // Track the filter bar's height so day headers in the Timeline can
   // stick just below it on desktop instead of being hidden behind it.
@@ -31,42 +33,49 @@ export function App() {
     return () => ro.disconnect();
   }, [data]);
 
-  const groupReposUnion = useMemo(() => {
-    const sel = groupFilter.selected;
-    if (!data || !sel || sel.size === 0) return null;
-    const out = new Set<string>();
-    for (const group of sel) for (const repo of data.groups[group] ?? []) out.add(repo);
-    return out;
-  }, [data, groupFilter.selected]);
-
-  const filtered = useMemo(() => {
-    if (!data) return [];
-    return filterEvents(data.events, {
-      groupRepos: groupReposUnion,
-      repoSelection: repoFilter.selected,
-      typeSelection: typeFilter.selected,
-      actorSelection: actorFilter.selected,
-      repoQuery,
-    });
-  }, [
-    data,
-    groupReposUnion,
-    repoFilter.selected,
-    typeFilter.selected,
-    actorFilter.selected,
-    repoQuery,
-  ]);
-
-  const { set: setRepoSelection } = repoFilter;
-  const { set: setActorSelection } = actorFilter;
-  const onSelectRepo = useCallback(
-    (r: string) => setRepoSelection(new Set([r])),
-    [setRepoSelection],
+  const groupRepos = useMemo(
+    () => (data ? reposInGroups(data.groups, filters.groups) : null),
+    [data, filters.groups],
   );
+  const aliases = data?.aliases;
+  const repoSelection = useMemo(
+    () => resolveRepoSelection(filters.repos, aliases),
+    [filters.repos, aliases],
+  );
+  const matchingRepos = useMemo(
+    () => data?.repos.filter((repo) => matchesRepo(repo, groupRepos, query)) ?? [],
+    [data, groupRepos, query],
+  );
+  const criteria = useMemo(
+    () => ({
+      groupRepos,
+      repoSelection,
+      typeSelection: filters.types,
+      actorSelection: filters.devs,
+      repoQuery: query,
+    }),
+    [groupRepos, repoSelection, filters.types, filters.devs, query],
+  );
+  const filtered = useMemo(
+    () => (data ? filterEvents(data.events, criteria) : []),
+    [data, criteria],
+  );
+  const totals = useMemo(
+    () =>
+      data?.events.reduce<Record<string, number>>((counts, event) => {
+        counts[event.type] = (counts[event.type] ?? 0) + 1;
+        return counts;
+      }, {}) ?? {},
+    [data],
+  );
+  const onSelectRepo = useCallback((repo: string) => update({ repos: new Set([repo]) }), [update]);
   const onSelectActor = useCallback(
-    (a: string) => setActorSelection(new Set([a])),
-    [setActorSelection],
+    (actor: string) => update({ devs: new Set([actor]) }),
+    [update],
   );
+  const onToggleRepo = (repo: string) => {
+    update({ repos: toggleRepoSelection(filters.repos, repo, aliases) });
+  };
 
   if ('message' in snapshot) {
     return (
@@ -89,10 +98,6 @@ export function App() {
     ? 'never'
     : generated.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
-  const totals = data.events.reduce<Record<string, number>>((acc, e) => {
-    acc[e.type] = (acc[e.type] ?? 0) + 1;
-    return acc;
-  }, {});
   const fmt = (n: number) => n.toLocaleString();
   const statParts: string[] = [];
   const pushStat = (n: number, singular: string, plural = singular + 's') => {
@@ -115,12 +120,18 @@ export function App() {
         <FilterBar
           repos={data.repos}
           groups={data.groups}
-          groupFilter={groupFilter}
-          repoFilter={repoFilter}
-          typeFilter={typeFilter}
-          actorFilter={actorFilter}
-          repoQuery={repoQuery}
-          setRepoQuery={setRepoQuery}
+          filteredRepos={matchingRepos}
+          groupFilter={control('groups')}
+          repoFilter={{
+            ...control('repos'),
+            selected: repoSelection,
+            toggle: onToggleRepo,
+          }}
+          typeFilter={control('types')}
+          actorFilter={control('devs')}
+          repoQuery={filters.q}
+          setRepoQuery={(q) => update({ q })}
+          resetFilters={reset}
         />
       </div>
       <Timeline events={filtered} onSelectRepo={onSelectRepo} onSelectActor={onSelectActor} />

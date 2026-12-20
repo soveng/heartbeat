@@ -1,7 +1,7 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { EVENT_TYPES, type EventType } from '../types';
 import { EVENT_TYPE_META } from '../eventTypes';
-import type { FilterControl } from '../lib/useUrlSet';
+import type { FilterControl } from '../lib/useUrlFilters';
 import { RepoLabel } from './RepoLabel';
 
 const CHIP_BASE = 'px-2 py-1 sm:py-0.5 text-xs rounded border transition';
@@ -17,6 +17,7 @@ const chipClass = (active: boolean) =>
 type Props = {
   repos: string[];
   groups: Record<string, string[]>;
+  filteredRepos: string[];
 
   groupFilter: FilterControl;
   repoFilter: FilterControl;
@@ -24,6 +25,7 @@ type Props = {
   actorFilter: FilterControl;
   repoQuery: string;
   setRepoQuery: (next: string) => void;
+  resetFilters: () => void;
 };
 
 const clearIfActive = (f: FilterControl) => (f.selected != null ? f.clear : undefined);
@@ -81,35 +83,19 @@ function ChipRow({
 export function FilterBar({
   repos,
   groups,
+  filteredRepos,
   groupFilter,
   repoFilter,
   typeFilter,
   actorFilter,
   repoQuery,
   setRepoQuery,
+  resetFilters,
 }: Props) {
   const selectedActors = actorFilter.selected;
   const [reposExpanded, setReposExpanded] = useState(false);
-  // The deferred query lets the input update at urgent priority while
-  // the (heavier) filtered chip list and downstream effects re-render
-  // at low priority. Keeps typing snappy on big repo lists.
-  const deferredQuery = useDeferredValue(repoQuery);
-
   const groupNames = useMemo(() => Object.keys(groups).sort(), [groups]);
-  const has = (s: Set<string> | null, v: string) => s != null && s.has(v);
-
-  const filteredRepos = useMemo(() => {
-    let list = repos;
-    const sel = groupFilter.selected;
-    if (sel && sel.size > 0) {
-      const allowed = new Set<string>();
-      for (const group of sel) for (const repo of groups[group] ?? []) allowed.add(repo);
-      list = list.filter((r) => allowed.has(r));
-    }
-    const q = deferredQuery.trim().toLowerCase();
-    if (q) list = list.filter((r) => r.toLowerCase().includes(q));
-    return list;
-  }, [repos, groups, groupFilter.selected, deferredQuery]);
+  const has = (s: ReadonlySet<string> | null, v: string) => s != null && s.has(v);
 
   const showRepoChips = reposExpanded || repoQuery.length > 0;
 
@@ -154,11 +140,7 @@ export function FilterBar({
   const markUrl = `${import.meta.env.BASE_URL}soveng-mark.svg`;
 
   const clearAll = () => {
-    groupFilter.clear();
-    repoFilter.clear();
-    typeFilter.clear();
-    actorFilter.clear();
-    setRepoQuery('');
+    resetFilters();
     setReposExpanded(false);
   };
 
