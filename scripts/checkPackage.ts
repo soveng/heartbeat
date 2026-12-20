@@ -21,6 +21,7 @@ const feed = '/data/events.json';
 // Apply the project's _headers rules relative to the simulated Pages mount.
 async function smoke({ dist, base, contents }: ReturnType<typeof build>, previous?: string) {
   let served = false;
+  let entry: string | undefined;
   const rules = readFileSync(dist + '/_headers', 'utf8')
     .trim()
     .split(/\n\n/);
@@ -34,6 +35,7 @@ async function smoke({ dist, base, contents }: ReturnType<typeof build>, previou
       const route = path.slice(base.length - 1);
       const file = Bun.file(dist + (route === '/' ? '/index.html' : route));
       if (!(await file.exists())) return new Response(null, { status: 404 });
+      if (route.endsWith('.js')) entry ??= dist + route;
       if (route === feed) {
         assert.equal(await file.text(), contents);
         served = true;
@@ -58,6 +60,20 @@ async function smoke({ dist, base, contents }: ReturnType<typeof build>, previou
     );
     assert.equal(await cli.exited, 0, 'Strict smoke failed');
     assert(served, 'Smoke missed the feed');
+
+    assert(entry, 'Smoke missed client module');
+    served = false;
+    const client = Bun.spawn(
+      ['bun', 'tests/mountedClient.ts', entry, new URL(base, server.url).href],
+      { env, stdout: 'pipe', stderr: 'inherit' },
+    );
+    assert.equal(await client.exited, 0, 'Built client did not load at ' + base);
+    const url = new URL((await new Response(client.stdout).text()).trim());
+    assert.equal(url.origin, server.url.origin, 'Unexpected client origin');
+    const response = await fetch(url);
+    assert.equal(response.status, 200, 'Client GET ' + url.pathname + ' at ' + base);
+    assert.equal(await response.text(), contents);
+    assert(served, 'Built client missed the feed at ' + base);
   } finally {
     await server.stop(true);
   }
@@ -120,11 +136,12 @@ function build(mode: Mode, prior?: string) {
   });
   const log = result.stdout.toString() + result.stderr.toString();
   assert(!log.includes('offline-token-marker'), 'Credential in build log');
-  if (mode === 'initial' || mode === 'recovery') assert.equal(result.exitCode, 0, log);
   const requests = readFileSync(cwd + '/requests.log', 'utf8')
     .trim()
     .split('\n');
-  assert.deepEqual(requests, ['catalog', 'owner', 'example/one', 'soveng/two']);
+  const repos = ['beacon21m/demo', 'example/one', 'Routstr/demo', 'soveng/two', 'totemize/demo'];
+  assert.deepEqual(requests, ['catalog', 'totemize', 'beacon21m', 'Routstr', 'soveng', ...repos]);
+  if (mode === 'initial' || mode === 'recovery') assert.equal(result.exitCode, 0, log);
   const contents = readFileSync(source, 'utf8');
   const dist = cwd + '/dist';
   if (mode === 'missing') {
@@ -134,10 +151,10 @@ function build(mode: Mode, prior?: string) {
     assert.equal(contents, prior);
   } else {
     const data = CurrentDatasetSchema.parse(JSON.parse(contents));
-    assert.equal(data.coverage.successful, 2);
-    assert.equal(data.coverage.ownersResolved, 1);
+    assert.equal(data.coverage.successful, repos.length);
+    assert.equal(data.coverage.ownersResolved, 4);
     assert.equal(data.generatedAt, time);
-    assert.deepEqual(data.repos, ['example/one', 'soveng/two']);
+    assert.deepEqual(data.repos, repos);
     assert.deepEqual(
       data.events.map((event) => event.id),
       ['example/one:commit:one', 'soveng/two:commit:two'],

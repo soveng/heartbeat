@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 // Bun reports skipped or failing cases with child elements. Only passing cases
 // close on the same tag in Bun 1.3.3 and 1.3.6.
-const required = [
+export const required = [
   [
     'scripts/repoSources.test.ts',
     'loadShowcaseProjects',
@@ -39,16 +39,20 @@ const required = [
 ];
 
 export function checkReport(xml: string) {
-  const passed = xml.match(/<testcase\s[^>]*\/>/g) ?? [];
+  const cases = xml.match(/<testcase\s[^>]*>/g) ?? [];
   for (const [file, suite, name] of required) {
-    const matches = passed.filter(
+    const matches = cases.filter(
       (tag) =>
         tag.includes(` file="${file}"`) &&
         tag.includes(` classname="${suite}"`) &&
-        tag.includes(` name="${name}"`) &&
-        / assertions="[1-9]\d*"/.test(tag),
+        tag.includes(` name="${name}"`),
     );
-    assert.equal(matches.length, 1, `Expected one pass for ${file} > ${suite} > ${name}`);
+    const identity = `${file} > ${suite} > ${name}`;
+    assert.equal(matches.length, 1, `Expected one result for ${identity}`);
+    assert(
+      matches[0].endsWith('/>') && / assertions="[1-9]\d*"/.test(matches[0]),
+      `Expected pass for ${identity}`,
+    );
   }
 }
 
