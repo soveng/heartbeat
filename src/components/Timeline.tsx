@@ -16,9 +16,9 @@ type Props = {
 export const Timeline = memo(TimelineImpl);
 
 function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props) {
-  const [page, setPage] = useState({ filterKey, limit: INITIAL_VISIBLE_EVENTS });
-  const limit = page.filterKey === filterKey ? page.limit : INITIAL_VISIBLE_EVENTS;
-  if (page.filterKey !== filterKey) setPage({ filterKey, limit });
+  const [page, setPage] = useState<{ filterKey: string; limit: number } | null>(null);
+  const limit = page?.filterKey === filterKey ? page.limit : INITIAL_VISIBLE_EVENTS;
+  if (page && page.filterKey !== filterKey) setPage(null);
 
   const totals = useMemo(() => countEventsByDay(events), [events]);
   const groups = useMemo(() => timelinePage(events, totals, limit), [events, totals, limit]);
@@ -54,10 +54,14 @@ function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props)
           <button
             type="button"
             onClick={() =>
-              setPage((previous) => ({
-                filterKey,
-                limit: Math.min(previous.limit + VISIBLE_EVENT_STEP, events.length),
-              }))
+              setPage((previous) => {
+                const previousLimit =
+                  previous?.filterKey === filterKey ? previous.limit : INITIAL_VISIBLE_EVENTS;
+                return {
+                  filterKey,
+                  limit: Math.min(previousLimit + VISIBLE_EVENT_STEP, events.length),
+                };
+              })
             }
             className="border border-zinc-800 px-2 py-1 text-zinc-500 hover:text-zinc-300 hover:border-zinc-700 transition"
           >
