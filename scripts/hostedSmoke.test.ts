@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { checkFeed, checkSite } from './hostedSmoke';
+
+afterEach(() => mock.restore());
+
+const network: { fetch(...args: Parameters<typeof fetch>): Promise<Response> } = globalThis;
+const base = new URL('https://example.test/dashboard/');
+const now = () => Date.parse('2026-01-02T00:00:00.000Z');
+const at = (offset: number) => new Date(now() + offset).toISOString();
+const noWait = async () => {};
+const quiet = {
+  generatedAt: at(-12 * 3600_000),
+  repos: ['one/two'],
+  windowDays: 90,
+  events: [],
+  groups: { 'SEC-08': ['one/two'] },
+  catalog: {
+    projectCount: 1,
+    skippedLinkCount: 0,
+    source: 'local',
+    groupCounts: { 'SEC-08': 1 },
+    emptyGroups: [],
+  },
+  coverage: {
+    requested: 1,
+    successful: 1,
+    missing: 0,
+    failed: 0,
+    unattempted: 0,
+    ownersRequested: 1,
+    ownersResolved: 1,
+    sampled: true,
+    capped: { commits: 0, pullRequests: 0, issues: 0, releases: 0 },
+    omittedFuture: 0,
+  },
+};
+
+const cache = { 'cache-control': 'public, max-age=0, must-revalidate' };
+const feed = (overrides = {}) => Response.json({ ...quiet, ...overrides }, { headers: cache });
+const verify = (after?: string) => checkFeed(base, after, noWait, now);
+
+describe('publication smoke', () => {
+  test('accepts quiet coverage through twelve hours only', async () => {
+    const request = spyOn(network, 'fetch').mockResolvedValueOnce(feed());
+    expect((await verify()).events).toEqual([]);
+    for (const patch of [
+      { generatedAt: at(-12 * 3600_000 - 1) },
+      { generatedAt: at(1) },
+      { generatedAt: 'bad' },
+      { events: {} },
+      { coverage: undefined },
+      { coverage: { ...quiet.coverage, missing: 1 } },
+    ]) {
+      request.mockResolvedValueOnce(feed(patch));
+      await expect(verify()).rejects.toThrow();
+    }
+  });
+
+  test('waits for a newer generation with bounded GETs only', async () => {
+    const request = spyOn(network, 'fetch').mockImplementation(async () => feed());
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('unchanged');
+    expect(request).toHaveBeenCalledTimes(21);
+    request.mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed({ generatedAt: at(0) }));
+    expect((await verify(quiet.generatedAt)).generatedAt).toBe(at(0));
+    for (const [input, options] of request.mock.calls) {
+      expect(String(input)).toBe('https://example.test/dashboard/data/events.json');
+      expect(options?.method ?? 'GET').toBe('GET');
+    }
+  });
+
+  test('rejects regression, missing output and uncertainty without retry', async () => {
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(feed())
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockRejectedValueOnce(new Error('timeout'));
+    await expect(verify(at(-1))).rejects.toThrow('regressed');
+    await expect(verify(at(-1))).rejects.toThrow('404');
+    await expect(verify(at(-1))).rejects.toThrow('uncertain');
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('site smoke', () => {
+  test('checks each GET under the deployed base and rejects HTML in either asset', async () => {
+    const html =
+      '<title>heartbeat Sovereign Engineering</title><script src="./assets/index.js"></script><link rel="stylesheet" href="/dashboard/assets/index.css">';
+    const headers = new Headers({
+      ...cache,
+      'content-type': 'text/html',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'self'; script-src 'self'",
+      'x-frame-options': 'DENY',
+      'permissions-policy': 'camera=()',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+    });
+    let wrongAsset = '';
+    const request = spyOn(network, 'fetch').mockImplementation(async (url) => {
+      if (String(url) === base.href) return new Response(html, { headers });
+      if (String(url) === base + 'soveng-og-logo.jpg') {
+        return new Response(Uint8Array.of(255, 216, 255), {
+          headers: { 'content-type': 'image/jpeg' },
+        });
+      }
+      const ext = String(url).endsWith('js') ? 'js' : 'css';
+      expect(String(url)).toBe(base + 'assets/index.' + ext);
+      return new Response(wrongAsset === ext ? html : '/* ok */', {
+        headers: {
+          'content-type': ext === 'js' ? 'text/javascript' : 'text/css',
+          'cache-control': 'public, max-age=31536000, immutable',
+        },
+      });
+    });
+    await checkSite(base, true);
+    expect(request).toHaveBeenCalledTimes(4);
+    for (wrongAsset of ['js', 'css'])
+      await expect(checkSite(base, true)).rejects.toThrow('HTML at');
+    wrongAsset = '';
+    headers.delete('x-frame-options');
+    await expect(checkSite(base, true)).rejects.toThrow('x-frame-options');
+    await checkSite(base, false);
+  });
+});
