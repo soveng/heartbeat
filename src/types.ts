@@ -17,6 +17,7 @@ export type EventType = z.infer<typeof EventTypeSchema>;
 
 export const STALE_AFTER_MS = 12 * 60 * 60 * 1000;
 export const REQUEST_LIMITS = { commits: 100, prs: 50, issues: 50, releases: 20 };
+export const GITHUB_EVENT_URL = /^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9._-]+\/\S+$/i;
 const instant = z.iso.datetime({ offset: true });
 
 export function snapshotAge(generatedAt: string, nowMs: number) {
@@ -59,11 +60,28 @@ const CoverageSchema = z.object({
   ownersRequested: count,
   ownersResolved: count,
   sampled: z.literal(true),
-  omittedFuture: z.optional(count),
-  capped: z.optional(
-    z.object({ commits: count, pullRequests: count, issues: count, releases: count }),
-  ),
+  omittedFuture: count,
+  capped: z.object({ commits: count, pullRequests: count, issues: count, releases: count }),
 });
+
+function validEvents(events: Event[], names: Set<string>, generatedAt: string, windowDays: number) {
+  const ids = new Set<string>();
+  const end = Date.parse(generatedAt);
+  const cutoff = end - windowDays * 86_400_000;
+  let previous = end;
+  let previousId = '';
+  for (const { repo, type, id, timestamp, url } of events) {
+    if (!names.has(repo) || ids.has(id) || !GITHUB_EVENT_URL.test(url)) return false;
+    ids.add(id);
+    const prefix = repo + ':' + type + ':';
+    if (!id.startsWith(prefix) || id.length === prefix.length) return false;
+    const time = Date.parse(timestamp);
+    if (time < cutoff || time > previous || (time === previous && id <= previousId)) return false;
+    previous = time;
+    previousId = id;
+  }
+  return true;
+}
 
 export const DatasetSchema = z
   .object({
@@ -78,7 +96,8 @@ export const DatasetSchema = z
     events: z.array(EventSchema),
   })
   .check(
-    z.refine(({ coverage, catalog, groups, repos, events, aliases = {}, canonicalNames }) => {
+    z.refine((data) => {
+      const { coverage, catalog, groups, repos, events, aliases = {}, canonicalNames } = data;
       if (!coverage) return !Object.keys(aliases).length && !canonicalNames;
       if (!catalog || !catalog.projectCount) return false;
       const names = new Set(repos);
@@ -105,8 +124,7 @@ export const DatasetSchema = z
         names.size === repos.length &&
         coverage.requested === names.size + Object.keys(aliases).length &&
         Object.entries(aliases).every(([alias, repo]) => !names.has(alias) && names.has(repo)) &&
-        Object.values(coverage.capped ?? {}).every((n) => n <= names.size) &&
-        new Set(events.map((event) => event.id)).size === events.length &&
+        Object.values(coverage.capped).every((n) => n <= names.size) &&
         Object.keys(catalog.groupCounts).length === groupNames.length &&
         new Set(groupNames).size === groupNames.length &&
         groupNames.every((group) => catalog.groupCounts[group] === (groups[group]?.length ?? 0)) &&
@@ -115,32 +133,13 @@ export const DatasetSchema = z
           (members) =>
             new Set(members).size === members.length && members.every((repo) => names.has(repo)),
         ) &&
-        events.every((event) => names.has(event.repo))
+        validEvents(events, names, data.generatedAt, data.windowDays)
       );
     }, 'Inconsistent snapshot coverage'),
   );
 
-export const CurrentDatasetSchema = z
-  .safeExtend(DatasetSchema, {
-    coverage: z.required(CoverageSchema),
-    catalog: CatalogCoverageSchema,
-  })
-  .check(
-    z.refine(({ events, generatedAt, windowDays }) => {
-      const end = Date.parse(generatedAt);
-      const cutoff = end - windowDays * 86_400_000;
-      let previous = end;
-      let previousId = '';
-      for (const { repo, type, id, timestamp } of events) {
-        const prefix = repo + ':' + type + ':';
-        if (!id.startsWith(prefix) || id.length === prefix.length) return false;
-        const time = Date.parse(timestamp);
-        if (time < cutoff || time > previous || (time === previous && id <= previousId))
-          return false;
-        previous = time;
-        previousId = id;
-      }
-      return true;
-    }, 'Invalid event identity, window or order'),
-  );
+export const CurrentDatasetSchema = z.safeExtend(DatasetSchema, {
+  coverage: CoverageSchema,
+  catalog: CatalogCoverageSchema,
+});
 export type Dataset = z.infer<typeof DatasetSchema>;

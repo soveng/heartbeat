@@ -77,11 +77,13 @@ test('publication requires complete group membership and connection counts', () 
     { groups: { SEC: ['a/b', 'a/b'] }, catalog: { ...catalog, groupCounts: { SEC: 2 } } },
     { coverage: { ...coverage, capped: undefined } },
     { coverage: { ...coverage, omittedFuture: undefined } },
-  ])
+  ]) {
     expect(CurrentDatasetSchema.safeParse({ ...current, ...change }).success).toBeFalse();
+    expect(DatasetSchema.safeParse({ ...current, ...change }).success).toBeFalse();
+  }
 });
 
-test('publication rejects invalid event identities, dates and order', () => {
+test('reader and publication agree on identities, links, dates and order', () => {
   const event = {
     repo: 'a/b',
     type: 'commit',
@@ -92,18 +94,24 @@ test('publication rejects invalid event identities, dates and order', () => {
     url: 'https://github.com/a/b/commit/1',
     shortId: '1',
   };
-  const second = { ...event, id: 'a/b:commit:2' };
+  const second = { ...event, id: 'a/b:commit:2', url: 'https://github.com/new/name/commit/2' };
+  expect(DatasetSchema.safeParse({ ...current, events: [event, second] }).success).toBeTrue();
   expect(
     CurrentDatasetSchema.safeParse({ ...current, events: [event, second] }).success,
   ).toBeTrue();
   for (const events of [
     [{ ...event, id: 'wrong' }],
     [{ ...event, id: 'a/b:commit:' }],
+    [{ ...event, url: '' }],
+    [{ ...event, url: 'https://github.com.example.test/a/b/commit/1' }],
+    [{ ...event, url: 'http://github.com/a/b/commit/1' }],
     [{ ...event, timestamp: '2026-01-01T00:00:00.001Z' }],
     [{ ...event, timestamp: '2025-01-01T00:00:00Z' }],
     [second, event],
     [event, event],
     [{ ...event, timestamp: '2025-12-31T23:59:59Z' }, second],
-  ])
+  ]) {
     expect(CurrentDatasetSchema.safeParse({ ...current, events }).success).toBeFalse();
+    expect(DatasetSchema.safeParse({ ...current, events }).success).toBeFalse();
+  }
 });

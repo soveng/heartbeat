@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { EventSchema, type Event, type EventType } from '../src/types';
+import { EventSchema, GITHUB_EVENT_URL, type Event, type EventType } from '../src/types';
 
 const actor = z.object({ login: z.string().min(1) }).nullable();
 const timestamp = EventSchema.shape.timestamp;
-const url = z.string().regex(/^https:\/\/github\.com\/[^/]+\/[^/]+\//i);
+const url = z.string().regex(GITHUB_EVENT_URL);
 
 export const CommitSchema = z.object({
   oid: z.string().min(1),
