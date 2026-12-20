@@ -2,6 +2,7 @@ import { memo } from 'react';
 import type { Event } from '../types';
 import { EVENT_TYPE_META } from '../eventTypes';
 import { RepoLabel } from './RepoLabel';
+import { utcTimestamp } from '../lib/timelinePage';
 
 type Props = {
   event: Event;
@@ -38,7 +39,7 @@ export const EventRow = memo(EventRowImpl);
 
 function EventRowImpl({ event, onSelectRepo, onSelectActor }: Props) {
   const meta = EVENT_TYPE_META[event.type];
-  const time = event.timestamp.slice(11, 16);
+  const time = utcTimestamp(event.timestamp).slice(11, 16);
   return (
     <div className="flex flex-wrap items-baseline gap-x-3 py-1 sm:py-0.5 px-2 text-sm leading-6 hover:bg-zinc-900/60">
       <span className="text-zinc-600 tabular-nums shrink-0">{time}</span>

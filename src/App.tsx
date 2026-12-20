@@ -8,6 +8,7 @@ import {
   resolveRepoSelection,
   toggleRepoSelection,
 } from './lib/filterEvents';
+import { filterKey } from './lib/timelinePage';
 import { Timeline } from './components/Timeline';
 import { FilterBar } from './components/FilterBar';
 
@@ -60,6 +61,7 @@ export function App() {
     () => (data ? filterEvents(data.events, criteria) : []),
     [data, criteria],
   );
+  const pagingKey = useMemo(() => filterKey(criteria), [criteria]);
   const totals = useMemo(
     () =>
       data?.events.reduce<Record<string, number>>((counts, event) => {
@@ -134,7 +136,12 @@ export function App() {
           resetFilters={reset}
         />
       </div>
-      <Timeline events={filtered} onSelectRepo={onSelectRepo} onSelectActor={onSelectActor} />
+      <Timeline
+        events={filtered}
+        filterKey={pagingKey}
+        onSelectRepo={onSelectRepo}
+        onSelectActor={onSelectActor}
+      />
       <footer className="px-3 py-4 text-xs text-zinc-600 border-t border-zinc-900 space-y-1">
         <div>
           {fmt(data.events.length)} events: {statParts.join(', ')}

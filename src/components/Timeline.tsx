@@ -1,37 +1,29 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { Event } from '../types';
 import { EventRow } from './EventRow';
+import { countEventsByDay, timelinePage } from '../lib/timelinePage';
 
 export const INITIAL_VISIBLE_EVENTS = 500;
 const VISIBLE_EVENT_STEP = 500;
 
 type Props = {
   events: Event[];
+  filterKey: string;
   onSelectRepo?: (repo: string) => void;
   onSelectActor?: (actor: string) => void;
 };
 
-function groupByDay(events: Event[]): Array<[string, Event[]]> {
-  const groups = new Map<string, Event[]>();
-  for (const e of events) {
-    const day = e.timestamp.slice(0, 10);
-    let arr = groups.get(day);
-    if (!arr) {
-      arr = [];
-      groups.set(day, arr);
-    }
-    arr.push(e);
-  }
-  return [...groups.entries()];
-}
+export const Timeline = memo(TimelineImpl);
 
-export function Timeline({ events, onSelectRepo, onSelectActor }: Props) {
-  const [expanded, setExpanded] = useState<{ events: Event[]; visibleCount: number } | null>(null);
-  const visibleCount = expanded?.events === events ? expanded.visibleCount : INITIAL_VISIBLE_EVENTS;
+function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props) {
+  const [page, setPage] = useState({ filterKey, limit: INITIAL_VISIBLE_EVENTS });
+  const limit = page.filterKey === filterKey ? page.limit : INITIAL_VISIBLE_EVENTS;
+  if (page.filterKey !== filterKey) setPage({ filterKey, limit });
 
-  const visibleEvents = useMemo(() => events.slice(0, visibleCount), [events, visibleCount]);
-  const groups = useMemo(() => groupByDay(visibleEvents), [visibleEvents]);
-  const hiddenCount = events.length - visibleEvents.length;
+  const totals = useMemo(() => countEventsByDay(events), [events]);
+  const groups = useMemo(() => timelinePage(events, totals, limit), [events, totals, limit]);
+  const shown = Math.min(limit, events.length);
+  const hiddenCount = events.length - shown;
 
   if (events.length === 0) {
     return <div className="text-zinc-500 px-2 py-8">No events match the current filters.</div>;
@@ -39,11 +31,11 @@ export function Timeline({ events, onSelectRepo, onSelectActor }: Props) {
 
   return (
     <div className="pb-12">
-      {groups.map(([day, dayEvents]) => (
-        <section key={day}>
+      {groups.map(({ date, events: dayEvents, shown: shownToday }) => (
+        <section key={date}>
           <div className="sticky top-0 sm:top-(--filter-bar-h) bg-zinc-950/95 backdrop-blur px-2 py-1 text-zinc-500 text-xs border-b border-zinc-900">
-            {`---- ${day} ----`}
-            <span className="ml-2 text-zinc-700">{dayEvents.length}</span>
+            {`---- ${date} ----`}
+            <span className="ml-2 text-zinc-700">{shownToday}</span>
           </div>
           <div>
             {dayEvents.map((e) => (
@@ -62,17 +54,17 @@ export function Timeline({ events, onSelectRepo, onSelectActor }: Props) {
           <button
             type="button"
             onClick={() =>
-              setExpanded({
-                events,
-                visibleCount: Math.min(visibleCount + VISIBLE_EVENT_STEP, events.length),
-              })
+              setPage((previous) => ({
+                filterKey,
+                limit: Math.min(previous.limit + VISIBLE_EVENT_STEP, events.length),
+              }))
             }
             className="border border-zinc-800 px-2 py-1 text-zinc-500 hover:text-zinc-300 hover:border-zinc-700 transition"
           >
             show {Math.min(VISIBLE_EVENT_STEP, hiddenCount).toLocaleString()} more
           </button>
           <span className="ml-2">
-            {visibleEvents.length.toLocaleString()} of {events.length.toLocaleString()}
+            {shown.toLocaleString()} of {events.length.toLocaleString()}
           </span>
         </div>
       )}
