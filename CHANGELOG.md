@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Reuse timeline results when repo search edits match the same repos.
+
 ### Fixed
 
 - Reject redirects in strict hosted smoke. Check the declared social image at

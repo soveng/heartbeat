@@ -331,6 +331,47 @@ viewport and cold paired loads. Slow runs used 4× CPU slowdown,
 Retained whole-feed loading and 500+500 paging. Performance lane stays
 at 3/5. These loopback trials established no repeatable gain.
 
+### Static-feed performance follow-up
+
+Trials started at `e8f7d9d`.
+
+- **Compact JSON stopped at the byte check.** At Brotli quality 5, July
+  grew from 148,275 to 150,313 bytes and the current-format fixture grew
+  from 148,380 to 150,441 bytes. May and 14,700-row stress saved 4.3–4.5 kB,
+  about 22 ms at 200 kB/s. Gzip level 6 shrank all four fixtures. Parsed
+  values matched across formats. No browser timing followed.
+- **Header write guard dropped.** At 360 and 1,440 px, distinct and
+  equivalent searches and clear made zero header height writes. The
+  initial observer callback and a one-pixel resize each attempted one
+  same-value write without changing the style attribute. Disclosure
+  and breakpoint changes wrote the new height.
+- **Equivalent repo match reuse retained.** Three rotated control/candidate
+  pairs used July's 2,940 events at 360×800, 4× CPU slowdown, 150 ms latency
+  and 200/93.75 kB/s down/up. Median settled time for equivalent edits fell
+  from 44.4 [23.3–69.3] to 37.2 [28.0–67.6] ms (18 edits per build). All
+  three slow pairs settled sooner. Desktop settled times were mixed, and
+  script time fell in all six pairs across both profiles. Chromium coverage
+  showed the candidate skipped event filtering, day counts, page grouping
+  and Timeline rendering for equivalent membership. The first desktop trial
+  showed slower clears in all three pairs. A separate warm replay with
+  queries that changed membership gave mixed clear and narrowing results.
+  URL history, exact rows, paging through 2,000 rows, sticky offsets, Find,
+  copy and the Chromium accessibility tree passed. The build added 29
+  Brotli bytes.
+- **Parse worker dropped.** Instrumented slow baseline medians for JSON
+  parsing and schema validation were 32 and 102 ms on July, 28 and
+  165 ms on the current-format fixture, and 154 and 489 ms on synthetic
+  stress. React render through first row commit took 658, 576 and 810 ms.
+  The worker increased body-to-App time in all 12 paired legacy and
+  current trials. On the slow current-format fixture, median pre-App
+  main-thread blocking fell from 105 to 0 ms while body-to-App rose
+  from 164 to 273 ms. Slow legacy first-paint opportunity worsened in
+  two of three pairs. Chromium CPU slowdown applied to the page and
+  left the worker unthrottled. Retry, initial accessibility, Find, copy and alias probes passed.
+  Only 2,940-event fixtures entered paired screening.
+
+Keep whole-feed loading and 500+500 paging. Performance lane stays at 3/5.
+
 ### Release evidence pending
 
 Hosted CI, Pages overrides, production freshness, actual catalog membership,
