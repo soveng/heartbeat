@@ -31,6 +31,11 @@ const required = [
     'publication smoke',
     'accepts quiet coverage through twelve hours only',
   ],
+  [
+    'scripts/hostedSmoke.test.ts',
+    'publication smoke',
+    'waits through the known legacy generation until current coverage arrives',
+  ],
 ];
 
 export function checkReport(xml: string) {

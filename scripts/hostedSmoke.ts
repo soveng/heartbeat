@@ -1,4 +1,4 @@
-import { CurrentDatasetSchema, snapshotAge } from '../src/types';
+import { CurrentDatasetSchema, DatasetSchema, snapshotAge } from '../src/types';
 
 const strictHeaders = {
   'content-security-policy': "default-src 'self'",
@@ -48,12 +48,25 @@ async function read(url: URL, ...types: string[]) {
   return { headers, bytes: Buffer.concat(chunks), url: new URL(response.url || url) };
 }
 
-async function readFeed(base: URL) {
+async function readFeed(base: URL, previous?: number) {
   const { headers, bytes } = await read(new URL('data/events.json', base), 'application/json');
   revalidate(headers);
-  const parsed = CurrentDatasetSchema.safeParse(JSON.parse(bytes.toString()));
-  if (!parsed.success) throw new Error('invalid dataset or incomplete coverage');
-  return parsed.data;
+  const json: unknown = JSON.parse(bytes.toString());
+  const parsed = CurrentDatasetSchema.safeParse(json);
+  if (parsed.success) return parsed.data;
+
+  // During the first rollout the previous release can predate coverage metadata.
+  if (previous !== undefined) {
+    const legacy = DatasetSchema.safeParse(json);
+    if (
+      legacy.success &&
+      !legacy.data.coverage &&
+      Date.parse(legacy.data.generatedAt) === previous
+    ) {
+      return null;
+    }
+  }
+  throw new Error('invalid dataset or incomplete coverage');
 }
 
 export async function checkFeed(
@@ -68,17 +81,19 @@ export async function checkFeed(
   const previous = after === undefined ? undefined : Date.parse(after);
 
   for (let attempt = 0; ; attempt++) {
-    const data = await readFeed(base).catch((error) => {
+    const data = await readFeed(base, previous).catch((error) => {
       throw new Error(`feed verification failed, publication uncertain. ${error.message}`);
     });
-    const age = snapshotAge(data.generatedAt, now());
-    if (age === 'invalid' || age === 'future') throw new Error(`${age} generation`);
-    const generated = Date.parse(data.generatedAt);
-    if (previous === undefined || generated > previous) {
-      if (age === 'stale') throw new Error('stale generation');
-      return data;
+    if (data) {
+      const age = snapshotAge(data.generatedAt, now());
+      if (age === 'invalid' || age === 'future') throw new Error(`${age} generation`);
+      const generated = Date.parse(data.generatedAt);
+      if (previous === undefined || generated > previous) {
+        if (age === 'stale') throw new Error('stale generation');
+        return data;
+      }
+      if (generated < previous) throw new Error('generation regressed');
     }
-    if (generated < previous) throw new Error('generation regressed');
     if (attempt === 20) throw new Error('generation unchanged after 21 checks');
     await pause();
   }

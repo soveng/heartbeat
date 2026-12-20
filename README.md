@@ -128,7 +128,9 @@ bun run hosted:smoke "$HOSTED_BASE_URL" --strict-headers --after="$PREVIOUS_GENE
 The CLI accepts `HOSTED_BASE_URL` and `HOSTED_SMOKE_STRICT_HEADERS=1`.
 Set `PREVIOUS_GENERATED_AT` to the served ISO timestamp recorded before the
 refresh. Follow-up makes at most 21 feed GETs, 30 seconds apart, until generation
-advances. Each GET has a 15-second timeout and 32 MiB limit. Strict smoke checks
+advances. An unchanged legacy feed can keep the check waiting. Only a newer
+snapshot with current coverage can pass. Each GET has a 15-second timeout
+and 32 MiB limit. Strict smoke checks
 the feed, HTML, referenced JS and CSS, social image, content types, cache and
 security headers. Snapshots over 12 hours old or dated in the future fail.
 

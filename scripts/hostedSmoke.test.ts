@@ -68,6 +68,28 @@ describe('publication smoke', () => {
     }
   });
 
+  test('waits through the known legacy generation until current coverage arrives', async () => {
+    const previous = '2026-07-31T19:53:35.121Z';
+    const clock = () => Date.parse('2026-12-20T00:00:00Z');
+    const generatedAt = new Date(clock()).toISOString();
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(feed({ generatedAt: previous, coverage: undefined }))
+      .mockResolvedValueOnce(feed({ generatedAt }));
+    expect((await checkFeed(base, previous, noWait, clock)).generatedAt).toBe(generatedAt);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  test('rejects newer legacy data and malformed unchanged data without waiting', async () => {
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(feed({ generatedAt: at(0), coverage: undefined }))
+      .mockResolvedValueOnce(feed({ coverage: undefined, events: null }))
+      .mockResolvedValueOnce(feed({ coverage: { ...quiet.coverage, capped: undefined } }));
+    for (let i = 0; i < 3; i++) {
+      await expect(verify(quiet.generatedAt)).rejects.toThrow('invalid dataset');
+    }
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   test('rejects regression, missing output and uncertainty without retry', async () => {
     const request = spyOn(network, 'fetch')
       .mockResolvedValueOnce(feed())
