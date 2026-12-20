@@ -160,10 +160,9 @@ export function FilterBar({
         </ChipRow>
       )}
 
-      <div className="flex items-center gap-1.5">
-        <label htmlFor="repo-search" className={ROW_LABEL}>
-          filter:
-          <span className="sr-only"> repository name</span>
+      <div role="search" aria-label="Repositories" className="flex items-center gap-1.5">
+        <label htmlFor="repo-search" className="shrink-0 text-xs text-muted">
+          Search repos
         </label>
         <input
           id="repo-search"
@@ -171,11 +170,10 @@ export function FilterBar({
           type="search"
           value={repoQuery}
           onChange={(e) => setRepoQuery(e.target.value)}
-          placeholder="repo name"
           spellCheck={false}
           autoCorrect="off"
           autoCapitalize="off"
-          className={`${chipClass(Boolean(repoQuery))} min-w-0 flex-1 max-w-48 placeholder:text-muted`}
+          className={`${chipClass(Boolean(repoQuery))} min-w-0 flex-1 max-w-48`}
         />
         {repoQuery && (
           <ClearButton

@@ -39,9 +39,21 @@ export function App() {
     if (target && !target.isConnected) resultsRef.current?.focus();
   }, [filters]);
 
-  // Track the filter bar's height so day headers in the Timeline can
-  // stick just below it on desktop instead of being hidden behind it.
   const filterBarRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const target = resultsRef.current;
+    if (snapshot.status === 'loading' || !target || document.activeElement !== target) return;
+
+    const header = filterBarRef.current;
+    const covered =
+      header && getComputedStyle(header).position === 'sticky' ? header.offsetHeight : 0;
+    const top = target.getBoundingClientRect().top;
+    if (top < covered || top + 24 > window.innerHeight) {
+      window.scrollBy(0, top - covered - 24);
+    }
+  }, [snapshot.status]);
+
+  // Keep sticky day headings below the desktop filter bar.
   useEffect(() => {
     const el = filterBarRef.current;
     if (!el) return;
@@ -129,6 +141,24 @@ export function App() {
     ? `${fmt(data.catalog.projectCount)} project(s) - ${fmt(data.catalog.skippedLinkCount)} skipped link(s) - ${fmt(data.catalog.emptyGroups.length)} empty group(s)`
     : null;
 
+  const loadFailed =
+    snapshot.status === 'malformed' ||
+    snapshot.status === 'request-failure' ||
+    snapshot.status === 'timeout';
+  let loadStatus = 'Activity loaded.';
+  let loadStatusClass = 'sr-only';
+  if (snapshot.status === 'loading') {
+    loadStatus = 'Loading activity…';
+    loadStatusClass = 'absolute inset-x-0 top-0 p-6 text-muted';
+  } else if (loadFailed) {
+    loadStatus =
+      snapshot.status === 'malformed' ? 'Activity data is unreadable.' : 'Could not load activity.';
+    loadStatusClass = 'px-6 pt-6 text-red-300';
+  } else if (snapshot.status === 'quiet') {
+    loadStatus = `No activity in this snapshot’s ${snapshot.data.windowDays}-day window.`;
+    loadStatusClass = 'px-3 py-8 text-muted';
+  }
+
   const retrySnapshot = () => {
     resultsRef.current?.focus({ preventScroll: true });
     retry();
@@ -196,29 +226,15 @@ export function App() {
         )}
       </header>
       <main id="results" aria-label="Activity" ref={resultsRef} tabIndex={-1} className="relative">
-        {snapshot.status === 'loading' && (
-          <p role="status" className="absolute inset-x-0 top-0 p-6 text-muted">
-            Loading activity…
-          </p>
-        )}
-        {(snapshot.status === 'malformed' ||
-          snapshot.status === 'request-failure' ||
-          snapshot.status === 'timeout') && (
-          <div className="space-y-3 p-6">
-            <p role="status" className="text-red-300">
-              {snapshot.status === 'malformed'
-                ? 'Activity data is unreadable.'
-                : 'Could not load activity.'}
-            </p>
+        <p role="status" className={loadStatusClass}>
+          {loadStatus}
+        </p>
+        {loadFailed && (
+          <div className="px-6 pt-3 pb-6">
             <button type="button" onClick={retrySnapshot} className="border border-muted px-2 py-1">
               Retry
             </button>
           </div>
-        )}
-        {snapshot.status === 'quiet' && (
-          <p role="status" className="px-3 py-8 text-muted">
-            No activity in this snapshot’s {snapshot.data.windowDays}-day window.
-          </p>
         )}
         {snapshot.status === 'ready' && (
           <>

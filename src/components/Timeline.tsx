@@ -31,8 +31,11 @@ function TimelineImpl({
   const groups = useMemo(() => timelinePage(events, totals, limit), [events, totals, limit]);
   const shown = Math.min(limit, events.length);
   const hiddenCount = events.length - shown;
+  const continuation =
+    hiddenCount > 0 && limit > INITIAL_VISIBLE_EVENTS ? events[limit - VISIBLE_EVENT_STEP] : null;
 
   const list = useRef<HTMLDivElement>(null);
+  const pager = useRef<HTMLButtonElement>(null);
   const focusAfterExpansion = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -48,12 +51,28 @@ function TimelineImpl({
     shown === 0
       ? 'No events match the current filters.'
       : `Showing ${shown.toLocaleString()} of ${events.length.toLocaleString()} matching ${events.length === 1 ? 'event' : 'events'}`;
+  const jumpToPager = () => {
+    pager.current?.focus({ preventScroll: true });
+    pager.current?.scrollIntoView({ block: 'nearest' });
+  };
+  const pagerJump = (
+    <div key="skip-to-load-more" className="relative">
+      <button
+        type="button"
+        onClick={jumpToPager}
+        className="sr-only focus:not-sr-only focus:absolute focus:top-0 focus:left-3 focus:z-2 focus:border focus:border-rule focus:bg-panel focus:px-2 focus:py-1 focus:text-xs focus:text-bone"
+      >
+        Skip to load more
+      </button>
+    </div>
+  );
 
   return (
     <div ref={list}>
       <p role="status" className="px-3 py-1 text-xs text-muted">
         {countLabel}
       </p>
+      {hiddenCount > 0 && pagerJump}
       {groups.map(({ date, events: dayEvents, shown: shownToday, total }) => (
         <section key={date}>
           <h2
@@ -66,21 +85,25 @@ function TimelineImpl({
             </span>
           </h2>
           <div>
-            {dayEvents.map((event) => (
-              <EventRow
-                key={event.id}
-                event={event}
-                duplicateRepoNames={duplicateRepoNames}
-                onSelectRepo={onSelectRepo}
-                onSelectActor={onSelectActor}
-              />
-            ))}
+            {dayEvents.flatMap((event) => {
+              const row = (
+                <EventRow
+                  key={event.id}
+                  event={event}
+                  duplicateRepoNames={duplicateRepoNames}
+                  onSelectRepo={onSelectRepo}
+                  onSelectActor={onSelectActor}
+                />
+              );
+              return event === continuation ? [row, pagerJump] : row;
+            })}
           </div>
         </section>
       ))}
       {hiddenCount > 0 && (
         <div className="px-3 py-4 text-xs text-muted">
           <button
+            ref={pager}
             type="button"
             onClick={(e) => {
               if (
