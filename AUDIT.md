@@ -293,6 +293,44 @@ passed. Chromium's accessibility tree omitted offscreen links, with
 The trial missed the accessibility and scroll gates despite 54% faster clear.
 The performance lane stays at 3/5. These are local scripted timings.
 
+### Frozen install and follow-up trials
+
+Reinstalled local dependencies at `397388c` with Bun 1.3.3 and
+`--offline --frozen-lockfile --backend=copyfile`. Installed packages
+fell from 180 to 170 after removing 10 stale packages, including six
+Octokit packages. Zero installed versions disagreed with the lock.
+Both installs omitted the same 45 optional or platform-specific
+entries. The manifest still lists 3 runtime and 16 dev dependencies
+and the lock has 215 entries. Typecheck passed with the clean install.
+The previous install remains backed up in the local cache.
+
+Chromium 159 trials used the 2,940-event July snapshot, a 360×800
+viewport and cold paired loads. Slow runs used 4× CPU slowdown,
+150 ms latency and 200/93.75 kB/s down/up.
+
+- **Parser preload dropped.** Three slow cold pairs moved median first
+  rows from 3,256 to 2,920 ms and LCP from 5,020 to 4,500 ms. Ranges
+  overlapped. Three low-priority narrow pairs moved first rows from
+  529 to 615 ms and LCP from 812 to 956 ms. Low-priority preload
+  kept a stalled feed GET open after the 30-second timeout and
+  through Retry. Control closed the stalled response before Retry.
+  Cancellation was measured only for control and low-priority preload.
+- **Event row Grid dropped.** Two cold pairs kept the 211 search
+  matches and restored the first 500 rows after clear. Grid added
+  646 px of horizontal overflow at 360 px, so expansion, scroll and
+  accessibility checks stopped. Four slow clears per build gave
+  medians of 1,498 ms for control and 1,480 ms for Grid under higher
+  host load.
+- **Day memo dropped.** Three slow cold pairs reached 2,000 rows in
+  three clicks. Median settled expansion totaled 5,629 ms for control
+  and 5,547 ms with day memo, a 1.5% difference. Ranges overlapped
+  under high host load. All six loads kept exact row order, day counts,
+  first-title geometry and request counts. Broader acceptance checks
+  stopped after this expansion trial.
+
+Retained whole-feed loading and 500+500 paging. Performance lane stays
+at 3/5. These loopback trials established no repeatable gain.
+
 ### Release evidence pending
 
 Hosted CI, Pages overrides, production freshness, actual catalog membership,
