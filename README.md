@@ -3,7 +3,8 @@
 [Heartbeat](https://heartbeat.sovereignengineering.io/) shows commits, pull
 requests, issues and releases for Sovereign Engineering projects. A build fetches
 public activity. Browsers read one static `data/events.json` from the site and
-render a compact `git log --oneline` timeline.
+render a compact `git log --oneline` timeline. Filters and counts use the whole
+snapshot, including rows beyond the current page.
 
 Adapted from [OpenSats/heartbeat](https://github.com/OpenSats/heartbeat).
 Keep the [MIT notice and Gigi credit](LICENSE), [upstream history](CHANGELOG.md)
@@ -13,31 +14,51 @@ and `upstream` remote pointing to OpenSats.
 
 The UTC fetch time appears above the filters. Snapshots older than 12 hours
 show a stale label and remain readable. Expand the coverage note to see the
-sampling limits. Older snapshots can have unknown coverage.
+sampling limits. Legacy snapshots without coverage remain readable and show
+unknown coverage. Snapshots with coverage must pass current data checks.
 
-Search by repo name, then open the repo count to browse matches. Selected
+The browser allows 30 seconds for the response headers and body. Retry keeps
+your filters. A failed or interrupted read shows a load error. A complete
+response with invalid JSON or data shows an unreadable-data error.
+
+Use **Search repos** with a catalog or published GitHub repo name. Open the
+repo count to browse matches. Selected
 repos stay visible when the list closes. Use the event title disclosure to
 read a long title. Split days show the number displayed over the matching
 total. The timeline starts at 500 rows and adds up to 500 at a time.
+Use **Skip to activity** from the first Tab. **Skip to load more** takes you
+to the pager. After loading more, focus moves to the first new title. Tab
+to the shortcut again to reach the pager for the next batch.
+
+Shared links still read comma-separated lists. A changed selection that includes
+a literal comma uses repeated versioned keys, for example
+`devs-v1=Example%2C+Alex`. Versioned keys take precedence for that selection.
+Existing comma-separated links keep their original list meaning. Filter edits
+preserve unrelated query parameters and the fragment.
 
 The footer links to the project archive, catalog edits and Heartbeat source.
 With JavaScript disabled, the page links to the static activity snapshot.
 
 ## Develop
 
-Use Bun 1.3.3 (pinned) and Node 26.15.0 (tested). Start in a clean checkout.
+Use Bun 1.3.3 (pinned), Node 26.15.0 (tested), Bash and curl. Start in a
+clean checkout.
 
 ```sh
 bun install --frozen-lockfile
 bun run check
 ```
 
-After install, local CI works offline without credentials. It checks formatting,
-runs Bun tests, verifies named critical passes in a fresh JUnit report, runs
+With a populated Bun cache, use
+`bun install --offline --frozen-lockfile --backend=copy`. After install, local CI
+works offline without credentials. It checks formatting,
+runs Bun tests, requires one passing result per critical test identity in a fresh JUnit report, runs
 ESLint and exercises `deploy-build` in disposable directories. That command
 already runs TypeScript and Vite. The package checks supply synthetic HTTP
-responses and serve the build on loopback at `/` and `/heartbeat/`. They also
-check recovery after a missing repo and a Vite failure. Allow local TCP listeners.
+responses and serve the build on loopback at `/` and `/heartbeat/`. The package check executes the emitted client through its first fetch and
+checks the resulting GET against the mounted site. The subpath fixture leaves
+the root feed absent. It also checks GraphQL fields and limit variables, plus
+recovery after a missing repo and a Vite failure. Allow local TCP listeners.
 
 Keep the output with the tested revision. It includes the source and lock digests,
 tool versions and Git base and head when available. For archives record the source
@@ -66,24 +87,35 @@ A local catalog still requires network access for owner discovery and activity.
 - Repository links, including deep paths, map to `owner/repo`. Owner links
   expand to public, non-archived repositories. The importer skips site-only links.
 - At least one catalog project must resolve before the importer adds the public
-  `soveng` group. A cohort may have no GitHub links.
+  `soveng` group. The default catalog requires GitHub targets in SEC-01
+  through SEC-08 and owner links for `totemize`, `beacon21m` and `Routstr`.
+  SEC-00 may be empty. Overrides can be smaller.
 - Fetch uses `GITHUB_TOKEN` or the `GH_TOKEN` fallback for GitHub API requests.
   Keep a read-only, public-data credential in the build environment. Never put
   tokens in client variables or provide production secrets to untrusted previews.
+
+Review intentional removals with the catalog change. If a required cohort or
+owner is retired, update the corresponding minimum in
+[`scripts/repoSources.ts`](scripts/repoSources.ts) and its fixtures. Compare
+membership against the last good feed to catch individual removals within a
+retained cohort.
 
 For an authorized network refresh, set the credential outside shell history.
 `bun run import:repos` reports group and repo counts. `bun run fetch` writes
 `public/data/events.json`. Use `bun run dev` to inspect the result.
 
 The 90-day window includes both endpoints and ends when collection starts.
-Each repo contributes up to 100 default-branch commits, 50 recently updated
+Each repo request samples up to 100 default-branch commits, 50 recently updated
 pull requests, 50 recently updated issues and 20 releases. Draft and unpublished
 releases stay out. Closed issue and pull request rows identify the author.
 `coverage.capped` counts repos with more pages for each kind of activity.
 `coverage.omittedFuture` counts events newer than the window. See
 [limits and publication checks](scripts/fetch.ts).
 When multiple names resolve to one repo, the feed merges cohort memberships
-and records alternate names in `aliases`. Request counts can exceed repo counts.
+and deduplicates events. A union of shifted pages can exceed a per-request
+limit. Request counts can exceed repo counts. `aliases` maps requested
+alternate names to the retained catalog name. `canonicalNames` also lets
+search and filters match the GitHub name when discovery did not request it.
 
 ## Branch workflow
 
@@ -121,6 +153,14 @@ timeouts or exhausted quota block publication. A failed fetch preserves the prio
 file. If Vite fails after fetch, discard the entire attempt, even if the workspace
 contains valid JSON. Keep serving the last verified artifact.
 
+Refresh errors report the stage, a failure category and 1-based positions.
+Match `Activity #N` to repo N in the same sorted discovery input.
+`Catalog record #N` uses source JSON array order. `Owner #N` uses first
+distinct owner encounter in the catalog walk, then additional owners such
+as `soveng`. Owner errors can include the endpoint kind and page. Recreate
+positions with the same catalog and owner membership. Logs omit raw provider
+errors and lookup targets.
+
 Set `HEARTBEAT_BASE=/heartbeat/` for a subpath build. Mount `dist` there and
 map [header rules](public/_headers) relative to that mount. The production
 canonical URL stays at the domain root.
@@ -130,9 +170,10 @@ canonical URL stays at the domain root.
 Configure the `heartbeat-master-refresh` Pages deploy hook for `master`. Store
 the URL only in the GitHub Actions secret `CLOUDFLARE_PAGES_DEPLOY_HOOK_URL`.
 The [refresh workflow](.github/workflows/refresh.yml) posts once at minute 17
-every six hours when enabled. Check its enabled state separately. A successful
-POST acknowledges the request. Verify publication independently on the Pages
-domain and custom domain.
+every six hours when enabled. Check its enabled state separately. The hook
+discards the response body, rejects redirects and requires HTTP 2xx within a
+10-second connect and 30-second total deadline. HTTP 2xx acknowledges the
+request. Verify publication independently on the Pages domain and custom domain.
 
 ```sh
 bun run hosted:smoke https://heartbeat.sovereignengineering.io --strict-headers
@@ -144,9 +185,10 @@ Set `PREVIOUS_GENERATED_AT` to the served ISO timestamp recorded before the
 refresh. Follow-up makes at most 21 feed GETs, 30 seconds apart, until generation
 advances. An unchanged legacy feed can keep the check waiting. Only a newer
 snapshot with current coverage can pass. Each GET has a 15-second timeout
-and 32 MiB limit. Strict smoke checks
-the feed, HTML, referenced JS and CSS, social image, content types, cache and
-security headers. Snapshots over 12 hours old or dated in the future fail.
+and 32 MiB limit. Strict smoke rejects redirects and checks the feed, HTML,
+referenced JS and CSS, social image, content types, cache and security headers.
+Use the direct mount URL. Social metadata must declare the production card URL.
+Smoke also checks that card's path at the tested mount. Snapshots over 12 hours old or dated in the future fail.
 
 If generation stays unchanged or verification fails, inspect Pages logs, the
 served snapshot, catalog membership, quota and retry instructions before another

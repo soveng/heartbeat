@@ -2,6 +2,9 @@
 
 2026-12-20 UTC · Analysis only · [Detailed implementation plan and review](PLAN.md)
 
+[Local re-audit follow-up](#local-re-audit-follow-up--2026-12-21) records the
+latest checks. Findings below describe the original audit.
+
 **Restore trustworthy updates first.** [Production feed](https://heartbeat.sovereignengineering.io/data/events.json) stopped July 31. Every event now falls outside the advertised 90-day window. Keep static delivery, compact git log and shareable filters. No evidence yet for a rewrite.
 
 **Release blocker** · Two quiet repos and two missing repos produced identical JSON. Reject zero successful lookups before writing. Allow verified zero activity. [Controlled challenges](#controlled-challenges) show why.
@@ -245,3 +248,57 @@ Historical scores → final local scores. Local correctness and observability ga
 Use `8325900` for previsual rollback, `4960f13` for V.1 interface, `f70c9d1` for the pre-loading-fix theme, `7280758` for isolated recovery. Revert owned commits in reverse dependency order and rerun frozen checks. Independently reversible dependency changes `26a7494` and `b1cdd84` require dependent fixes to be accounted for on revert.
 
 GitHub push, PR, merge and Pages actions require separate approval. Verify branch protections, Pages settings, secrets scope, preview isolation and fetch quota/time budget. Compare live discovery to last good artifact before release. Confirm custom-domain generation and independent age monitoring. Re-enable schedule only with approval and observe two newer six-hour releases. Hosted rollback needs authorization. Strict coverage may block on one repo. Partial publishing, extra pagination, actor changes and rewrite remain separate decisions. Physical mobile, iOS, screen reader, actual browser zoom, exhaustive contrast and card unfurls open.
+
+## Local re-audit follow-up · 2026-12-21
+
+The re-audit challenged `3d1c62a`. At `0f92700`, frozen offline CI passed
+74 tests and 497 assertions with Bun 1.3.3 and Node 26.15.0. Strict package
+smoke passed at `/` and `/heartbeat/`. May and July snapshots kept all
+3,909 and 2,940 legacy rows in both readers. Synthetic active and quiet
+snapshots cross-read both ways.
+
+| Lanes from the re-audit             | New local evidence                                                                                                                                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reliability, observability, privacy | Missing and mixed lookups report distinct input positions and bounded categories. Quota stops collection. Failed refreshes preserve prior bytes.                                                                                            |
+| Product contract, data integrity    | Default catalog blocks lost required cohorts and owners. Shifted alias pages can yield 101 commits with one capped repo.                                                                                                                    |
+| Test sensitivity, CI and packaging  | Dropped GraphQL field, altered limit and root-only client fetch each failed the intended check. Restored fixtures passed. Strict smoke rejected feed and HTML redirects. The hook acknowledged only 200 and 204 among the tested responses. |
+| Compatibility, search and sharing   | Browser checks at root and subpath held exact row identities across comma selections and history. Historical and canonical repo names matched the same 133 July rows with synthetic current metadata and `canonicalNames`.                  |
+| Reliability, visitor recovery       | Held headers and bodies aborted at 30 seconds. Retry restored filters. Truncated responses and intact invalid JSON reached distinct errors.                                                                                                 |
+| Dependencies and reproducibility    | Explicit Tailwind inputs produced the same CSS hash in full and staged builds. Six Chromium screenshot pairs at 320, 360, 390, 640, 768 and 1,440 px matched for the CSS-only change.                                                       |
+
+At `6c00fa9`, the focused client and fetch checks passed 17 tests and 110
+assertions. Chromium confirmed the visible search label, paging through all
+2,940 July rows and per-request coverage on a current fixture.
+
+### Performance trial
+
+Keep the whole static JSON feed and 500+500 paging. Filters use all rows for
+counts. The rejected trial added `content-visibility: auto` to event rows at
+`0f92700`. Three rotated cold pairs on the July snapshot in Chromium 159 used
+a 360×800 viewport, 4× CPU slowdown, 150 ms latency and 200/93.75 kB/s down/up.
+
+| Time in ms, median [min–max] |             Control |           Lazy rows |
+| ---------------------------- | ------------------: | ------------------: |
+| Settled clear                |       309 [249–566] |       142 [119–270] |
+| Settled search               |       147 [139–364] |         83 [63–126] |
+| Cold first row in DOM        | 2,109 [2,008–2,627] | 2,096 [2,064–2,264] |
+| LCP                          | 2,456 [2,428–3,056] | 2,216 [2,192–2,476] |
+| Longest load task            |       411 [337–420] |       185 [167–338] |
+
+A separate expansion probe kept order through 2,000 rows on desktop,
+narrow, slow and 14,700-row stress profiles. Slow scroll callback p95
+rose from 16.7 [16.7–50.0] to 66.6 [33.4–66.7] ms. Native Find and copy
+passed. Chromium's accessibility tree omitted offscreen links, with
+746 to 55 exposed links on narrow viewports and 1,005 to 131 on desktop.
+The trial missed the accessibility and scroll gates despite 54% faster clear.
+The performance lane stays at 3/5. These are local scripted timings.
+
+### Release evidence pending
+
+Hosted CI, Pages overrides, production freshness, actual catalog membership,
+provider quota, preview isolation and credential scope still need checks.
+Review individual membership removals, compare deployed assets against the
+verified build, and confirm independent freshness monitoring plus two
+scheduled advances. Physical devices, real browser zoom and screen-reader
+announcements remain unverified. Follow the [release gates](PLAN.md) and
+[deployment checks](README.md#verify-and-recover).

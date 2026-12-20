@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject redirects in strict hosted smoke. Check the declared social image at
+  the tested mount. Require one bounded HTTP 2xx acknowledgement from the Pages
+  hook. Check publication separately.
+- Report refresh failure categories with input positions and redact provider
+  details. Enforce reviewed cohort and owner minimums for the default catalog.
+- Time out browser snapshot reads after 30 seconds. Keep filters on retry and
+  distinguish interrupted reads from invalid data.
+- Preserve literal commas in shared selections with versioned keys. Keep legacy
+  comma-separated links readable.
+- Match published GitHub repo names and requested aliases without duplicate
+  results. Describe sampling limits per request.
+- Apply current snapshot validation when coverage is present. Keep legacy
+  snapshots without coverage readable.
+
 - Switched project discovery to `soveng/website` on `master`. Stop refreshes on
   unresolved owners, missing or inaccessible repos and invalid activity.
 - Require public visibility and exclude draft and unpublished releases.
@@ -22,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added `bun run check` with critical test selection and offline deployment
   checks. Exercise both fetch and build failures before verifying recovery.
+- Check GraphQL fields and limits at the HTTP boundary. Run the emitted client
+  through its first feed fetch at both mounts. Require one passing JUnit result
+  per critical test identity.
+- Limit Tailwind scanning to app source and `index.html`.
 
 ### Changed
 
@@ -29,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Distinguish quiet feeds from empty filter results and offer retry on failure.
 - Add keyboard navigation, split-day counts and title disclosure. Keep repo
   matches collapsed until opened, with selected repos always visible.
+- Add keyboard shortcuts to the pager, retain activity focus through load
+  transitions and show a persistent **Search repos** label.
 - Apply Sovereign Engineering’s ink and bone palette, red focus rings and
   outlined controls while keeping the compact monospace timeline.
 - Link the project archive, catalog editor and source. Describe the snapshot
