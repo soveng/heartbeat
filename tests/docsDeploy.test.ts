@@ -1,32 +1,22 @@
-import { describe, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
+import { DEFAULT_PROJECTS_JSON_URL } from '../scripts/repoSources';
 
-describe('deployment docs', () => {
-  test('document Cloudflare Pages as the canonical deployment path', async () => {
-    const readme = await Bun.file('README.md').text();
-
-    expect(readme).toContain('### Cloudflare Pages');
-    expect(readme).toContain('GITHUB_TOKEN');
-    expect(readme).toContain('GH_TOKEN');
-    expect(readme).toContain('SOVENG_PROJECTS_JSON');
-    expect(readme).toContain('BUN_VERSION');
-    expect(readme).toContain('SKIP_DEPENDENCY_INSTALL');
-    expect(readme).toContain('CLOUDFLARE_PAGES_DEPLOY_HOOK_URL');
-    expect(readme).toContain('Framework preset: React (Vite)');
-    expect(readme).toContain('public/_headers');
-    expect(readme).toContain('heartbeat-master-refresh');
-    expect(readme).toContain('--strict-headers');
-    expect(readme).toContain('bun run deploy-build');
-    expect(readme).toContain('bun run hosted:smoke');
-    expect(readme).toContain('dist');
-    expect(readme).toContain('heartbeat.sovereignengineering.io');
-    expect(readme).not.toContain('APPWRITE_ENDPOINT');
-    expect(readme).not.toContain('APPWRITE_PROJECT_ID');
-    expect(readme).not.toContain('APPWRITE_SITE_ID');
-    expect(readme).not.toContain('APPWRITE_API_KEY');
-    expect(readme).not.toContain('NETLIFY_BUILD_HOOK_URL');
-    expect(readme).not.toContain('heartbeat-soveng.netlify.app');
-    expect(readme).not.toContain('Appwrite is the canonical');
-    expect(readme).not.toContain('Netlify is the canonical');
-    expect(readme).not.toMatch(/vercel/i);
-  });
+test('documents the active catalog and release commands', async () => {
+  const readme = await Bun.file('README.md').text();
+  const pkg = await Bun.file('package.json').json();
+  expect(readme).toContain(DEFAULT_PROJECTS_JSON_URL);
+  for (const command of ['check', 'deploy-build', 'hosted:smoke']) {
+    expect(pkg.scripts[command]).toBeDefined();
+    expect(readme).toContain('bun run ' + command);
+  }
+  for (const key of [
+    'GITHUB_TOKEN',
+    'GH_TOKEN',
+    'SOVENG_PROJECTS_JSON',
+    'BUN_VERSION',
+    'SKIP_DEPENDENCY_INSTALL',
+    'CLOUDFLARE_PAGES_DEPLOY_HOOK_URL',
+    '--strict-headers',
+  ])
+    expect(readme).toContain(key);
 });

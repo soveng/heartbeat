@@ -1,159 +1,147 @@
 # heartbeat
 
-Static activity dashboard for projects explored at Sovereign Engineering cohorts.
-It renders commits, PRs, issues, and releases as a compact `git log --oneline`
-style timeline.
+[Heartbeat](https://heartbeat.sovereignengineering.io/) shows commits, pull
+requests, issues and releases for Sovereign Engineering projects. A build fetches
+public activity. Browsers read one static `data/events.json` from the site and
+render a compact `git log --oneline` timeline.
 
-Target site: [heartbeat.sovereignengineering.io](https://heartbeat.sovereignengineering.io/)
-
-Data is fetched at build time. The browser only reads `public/data/events.json`,
-so visitors never call GitHub directly and never spend API rate limit.
-
-Fork provenance: this project is adapted from
-[OpenSats/heartbeat](https://github.com/OpenSats/heartbeat). Keep the `upstream`
-remote pointed at OpenSats for later generic fix PRs.
+Adapted from [OpenSats/heartbeat](https://github.com/OpenSats/heartbeat).
+Keep the [MIT notice and Gigi credit](LICENSE), [upstream history](CHANGELOG.md)
+and `upstream` remote pointing to OpenSats.
 
 ## Develop
 
-Requires Bun 1.3+.
+Use Bun 1.3.3 (pinned) and Node 26.15.0 (tested). Start in a clean checkout.
 
-```bash
-bun install
-export GITHUB_TOKEN=ghp_yourtoken   # public_repo scope is enough for public repos
-bun run fetch                       # writes public/data/events.json
+```sh
+bun install --frozen-lockfile
+bun run check
+```
+
+After install, local CI works offline without credentials. It checks formatting,
+runs Bun tests, verifies named critical passes in a fresh JUnit report, runs
+ESLint and exercises `deploy-build` in disposable directories. That command
+already runs TypeScript and Vite. The package checks supply synthetic HTTP
+responses and serve the build on loopback at `/` and `/heartbeat/`. They also
+check recovery after a missing repo and a Vite failure. Allow local TCP listeners.
+
+Keep the output with the tested revision. It includes the source and lock digests,
+tool versions and Git base and head when available. For archives record the source
+commit separately. Focused checks include `bun test`, `bun run format:check`,
+`bun run lint`, `bun run typecheck`, `bun run build` and `bun run check:package`.
+A plain build can finish without a feed.
+
+To preview offline, use a disposable checkout. Save a known public snapshot as
+`public/data/events.json` or create this empty legacy example in a fresh checkout.
+
+```sh
+mkdir -p public/data
+test -e public/data/events.json || printf '%s\n' '{"generatedAt":"2026-01-01T00:00:00Z","windowDays":90,"repos":[],"events":[]}' > public/data/events.json
 bun run dev
 ```
 
-Useful checks:
-
-```bash
-bun test
-bun run typecheck
-bun run lint
-bun run format:check
-bun run build
-```
+The example has unknown coverage. Release checks require current metadata.
 
 ## Configure
 
-Heartbeat derives its repo set from the Sovereign Engineering website project
-catalog.
+The catalog loader uses an explicit source first, then `SOVENG_PROJECTS_JSON`
+(local JSON file or URL), then the [website catalog](https://raw.githubusercontent.com/soveng/website/master/content/projects.json).
+Use direct URLs without redirects. The output labels overrides `local` or `remote`.
+A local catalog still requires network access for owner discovery and activity.
 
-Default source:
+- Repository links, including deep paths, map to `owner/repo`. Owner links
+  expand to public, non-archived repositories. The importer skips site-only links.
+- At least one catalog project must resolve before the importer adds the public
+  `soveng` group. A cohort may have no GitHub links.
+- Fetch uses `GITHUB_TOKEN` or the `GH_TOKEN` fallback for GitHub API requests.
+  Keep a read-only, public-data credential in the build environment. Never put
+  tokens in client variables or provide production secrets to untrusted previews.
 
-- `https://raw.githubusercontent.com/soveng/website/main/src/data/showcaseProjects.json`
+For an authorized network refresh, set the credential outside shell history.
+`bun run import:repos` reports group and repo counts. `bun run fetch` writes
+`public/data/events.json`. Use `bun run dev` to inspect the result.
 
-Rules:
-
-- GitHub repo URLs become `owner/repo`.
-- GitHub URLs with deeper paths, such as `/pull/123` or `/tree/main`, still map
-  to the base repo.
-- GitHub owner/org URLs, such as `github.com/orgs/Routstr`, expand to all public
-  non-archived repos for that owner.
-- Public `github.com/soveng` repos are always added to the `soveng` group.
-- Non-GitHub and site-only project links are reported and skipped.
-
-Override source for local testing:
-
-```bash
-SOVENG_PROJECTS_JSON=/path/to/showcaseProjects.json bun run import:repos
-SOVENG_PROJECTS_JSON=https://example.com/showcaseProjects.json bun run fetch
-```
-
-Knobs for the activity window and per-repo page sizes live at the top of
-[`scripts/fetch.ts`](scripts/fetch.ts).
+The 90-day window includes both endpoints and ends when collection starts.
+Each repo contributes up to 100 default-branch commits, 50 recently updated
+pull requests, 50 recently updated issues and 20 releases. Draft and unpublished
+releases stay out. Closed issue and pull request rows identify the author.
+`coverage.capped` counts repos with more pages for each kind of activity.
+`coverage.omittedFuture` counts events newer than the window. See
+[limits and publication checks](scripts/fetch.ts).
+When multiple names resolve to one repo, the feed merges cohort memberships
+and records alternate names in `aliases`. Request counts can exceed repo counts.
 
 ## Branch workflow
 
-- `master` is the Sovereign Engineering heartbeat base.
-- `upstream/master` tracks OpenSats heartbeat and is not used as the fork base.
-- Create scoped issue branches from latest `master`, named `issue/NN-short-name`.
-- Merge issue branches back to `master` with `git merge --ff-only`.
-- Keep issue branches after merge so they remain available for review and later
-  upstream extraction.
-- For upstream PRs, create new branches from `upstream/master` and manually port
-  only generic fixes. Do not include Sovereign Engineering branding, catalog
-  logic, domain config, or Bun-only choices unless upstream asks for them.
+- Start a scoped `issue/NN-short-name` branch from current `master`. Keep the
+  branch after merge. For upstream fixes, port generic changes onto a separate
+  branch from `upstream/master`, leaving fork branding and deployment settings here.
+- Verify the combined changes locally with `bun run check`. Confirm branch rules,
+  required checks, preview isolation and deployment triggers before any push.
+  Keep `.github/workflows/ci.yml` until required status rules permit migration.
+- With delivery approval, push only the issue branch. Use
+  `gh pr create --repo soveng/heartbeat --base master --head <branch>`.
+  Include the tested SHA and remaining gaps. Use `gh pr view` to verify head,
+  base, checks and reviews. Retest after either branch changes.
+- With merge approval, use
+  `gh pr merge <PR> --repo soveng/heartbeat --match-head-commit <verified-head-sha>`.
+  Follow permitted merge methods and queue rules. Verify the merged tree on
+  GitHub. Then run `git switch master` and `git pull --ff-only origin master`.
 
 ## Deploy
 
-Cloudflare Pages is the canonical hosted deployment path for this fork.
-
-Built with Bun. Deployment builds must run the GitHub fetcher before `vite build`
-because `public/data/events.json` is generated and intentionally ignored by git.
-The browser only reads the generated file from the published `dist` output.
-
-Local env:
-
-- `GITHUB_TOKEN` or `GH_TOKEN`: GitHub token used locally by the fetcher for owner expansion and GraphQL activity fetches.
-- `SOVENG_PROJECTS_JSON`: optional explicit project catalog path or URL.
-- `HOSTED_BASE_URL`: optional base URL for `bun run hosted:smoke`.
-
-Cloudflare Pages env:
-
-- `GITHUB_TOKEN`: read-only GitHub token used by `bun run fetch`.
-- `SOVENG_PROJECTS_JSON`: optional explicit project catalog path or URL.
-- `BUN_VERSION`: `1.3.3`.
-- `SKIP_DEPENDENCY_INSTALL`: `1`.
-
-GitHub Actions repo secrets:
-
-- `CLOUDFLARE_PAGES_DEPLOY_HOOK_URL`: Cloudflare Pages deploy hook URL
-  configured for the `master` branch.
-
 ### Cloudflare Pages
 
-Create a Cloudflare Pages project linked to `soveng/heartbeat`:
+Cloudflare Pages builds production from `soveng/heartbeat` branch `master`.
+Use repository root, React (Vite), output `dist`, `BUN_VERSION=1.3.3`,
+`SKIP_DEPENDENCY_INSTALL=1` and a read-only `GITHUB_TOKEN`. Check Node
+compatibility and any catalog override in Pages before a release.
 
-- Production branch: `master`
-- Framework preset: React (Vite). If only React is offered, choose React. Do
-  not choose a server-side framework preset.
-- Build command:
-
-  ```bash
-  bun install --frozen-lockfile && bun run deploy-build
-  ```
-
-- Output directory: `dist`
-- Root directory: repository root
-
-Scheduled refreshes are handled by `.github/workflows/refresh.yml`. The workflow
-uses a Cloudflare Pages deploy hook every 6 hours to rebuild `master`. Store the
-hook URL in the GitHub Actions secret named
-`CLOUDFLARE_PAGES_DEPLOY_HOOK_URL`.
-
-Verification commands:
-
-```bash
-HOSTED_BASE_URL=https://<cloudflare-pages-domain> bun run hosted:smoke --strict-headers
-HOSTED_BASE_URL=https://heartbeat.sovereignengineering.io bun run hosted:smoke --strict-headers
+```sh
+bun install --frozen-lockfile && bun run deploy-build
 ```
 
-Cloudflare Pages reads `public/_headers` during deployment. The active headers
-set CSP, referrer, frame, permissions, MIME-sniffing, and cache policy. Hashed
-Vite assets are immutable for one year; `events.json` and HTML revalidate.
+Build each release in a fresh workspace. Every requested repo and owner must
+resolve successfully. A quiet feed can pass. Missing repos, malformed activity,
+timeouts or exhausted quota block publication. A failed fetch preserves the prior
+file. If Vite fails after fetch, discard the entire attempt, even if the workspace
+contains valid JSON. Keep serving the last verified artifact.
 
-Create a deploy hook in Cloudflare Pages under Settings > Builds > Deploy
-Hooks:
+Set `HEARTBEAT_BASE=/heartbeat/` for a subpath build. Mount `dist` there and
+map [header rules](public/_headers) relative to that mount. The production
+canonical URL stays at the domain root.
 
-- Name: `heartbeat-master-refresh`
-- Branch to build: `master`
+### Verify and recover
 
-Custom domain cutover:
+Configure the `heartbeat-master-refresh` Pages deploy hook for `master`. Store
+the URL only in the GitHub Actions secret `CLOUDFLARE_PAGES_DEPLOY_HOOK_URL`.
+The [refresh workflow](.github/workflows/refresh.yml) posts once at minute 17
+every six hours when enabled. Check its enabled state separately. A successful
+POST acknowledges the request. Verify publication independently on the Pages
+domain and custom domain.
 
-1. Deploy and verify the Cloudflare Pages generated domain.
-2. Add custom domain `heartbeat.sovereignengineering.io` in Cloudflare Pages.
-3. Point DNS CNAME `heartbeat` to the generated `<project>.pages.dev` target
-   shown by Cloudflare.
-4. If CAA blocks certificate issuance, add these CAA values at the apex:
-   `issue "letsencrypt.org"`, `issue "pki.goog; cansignhttpexchanges=yes"`,
-   `issue "ssl.com"`, `issuewild "letsencrypt.org"`,
-   `issuewild "pki.goog; cansignhttpexchanges=yes"`, and
-   `issuewild "ssl.com"`.
-5. Run the strict custom-domain smoke check:
-
-```bash
+```sh
 bun run hosted:smoke https://heartbeat.sovereignengineering.io --strict-headers
+bun run hosted:smoke "$HOSTED_BASE_URL" --strict-headers --after="$PREVIOUS_GENERATED_AT"
 ```
 
-6. Keep the previous hosting provider available for 24 hours as rollback.
+The CLI accepts `HOSTED_BASE_URL` and `HOSTED_SMOKE_STRICT_HEADERS=1`.
+Set `PREVIOUS_GENERATED_AT` to the served ISO timestamp recorded before the
+refresh. Follow-up makes at most 21 feed GETs, 30 seconds apart, until generation
+advances. Each GET has a 15-second timeout and 32 MiB limit. Strict smoke checks
+the feed, HTML, referenced JS and CSS, social image, content types, cache and
+security headers. Snapshots over 12 hours old or dated in the future fail.
+
+If generation stays unchanged or verification fails, inspect Pages logs, the
+served snapshot, catalog membership, quota and retry instructions before another
+attempt. Avoid automatic hook retries. Compare cohorts, owner counts and repos
+against the prior good feed even after successful smoke. If authorized, restore
+the last verified deployment and report its actual age. Monitor freshness outside
+the scheduler and verify two scheduled advances after recovery.
+
+### Custom domain cutover
+
+Verify the Pages domain first, add `heartbeat.sovereignengineering.io` in
+Pages, then point its DNS CNAME at the Pages domain. Check existing CAA policy if
+certificate issuance fails. Run strict smoke on the custom domain and keep the
+previous provider available for 24 hours as rollback.

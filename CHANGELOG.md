@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Switched project discovery to `soveng/website` on `master`. Stop refreshes on
+  unresolved owners, missing or inaccessible repos and invalid activity.
+- Require public visibility and exclude draft and unpublished releases.
+  Publish complete snapshots by atomic replacement, including quiet snapshots.
+- Freeze the 90-day window at collection start. Compare event times in UTC,
+  order ties by event ID, merge duplicate repo activity and report sampling limits.
+- Check generation age, coverage, JS, CSS and response headers on the served
+  build. The read-only `--after` check waits for a newer snapshot.
+
+### Local checks
+
+- Added `bun run check` with critical test selection and offline deployment
+  checks. Exercise both fetch and build failures before verifying recovery.
+
 ### Changed
 
 - Adapted Heartbeat for Sovereign Engineering projects and
