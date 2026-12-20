@@ -1,4 +1,4 @@
-import type { Dataset, snapshotAge } from '../types';
+import { REQUEST_LIMITS, type Dataset, type snapshotAge } from '../types';
 
 export function SnapshotInfo({
   data,
@@ -40,11 +40,17 @@ export function SnapshotInfo({
           <p>
             {data.windowDays}-day window across {data.repos.length.toLocaleString()} {repoLabel}.
           </p>
-          <p>
-            {coverage
-              ? 'Per repo, the feed checks up to 100 commits, 50 pull requests, 50 issues and 20 releases.'
-              : 'This older snapshot has no coverage metadata.'}
-          </p>
+          {coverage ? (
+            <p>
+              Each repo request checks up to {REQUEST_LIMITS.commits} commits, {REQUEST_LIMITS.prs}{' '}
+              pull requests, {REQUEST_LIMITS.issues} issues and {REQUEST_LIMITS.releases} releases.
+              {data.aliases &&
+                Object.keys(data.aliases).length > 0 &&
+                ' The feed combines activity from requests for the same repo.'}
+            </p>
+          ) : (
+            <p>This older snapshot has no coverage metadata.</p>
+          )}
           {caps.length > 0 && (
             <p>
               More pages available for{' '}
