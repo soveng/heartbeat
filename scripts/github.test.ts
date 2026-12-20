@@ -1,3 +1,4 @@
+import { RefreshError } from './refreshError';
 import { describe, expect, spyOn, test } from 'bun:test';
 import { repoActivityToEvents } from './events';
 import { listPublicOwnerRepos, fetchRepoActivity } from './github';
@@ -200,6 +201,26 @@ test('times out an in-flight request and passes cancellation to fetch', async ()
       'timed out',
     );
     expect(request.mock.calls[0][1]?.signal?.aborted).toBeTrue();
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test('rejects HTTP errors with valid data and invalid JSON without exposing upstream text', async () => {
+  const request = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('private marker'));
+  try {
+    request.mockResolvedValueOnce(
+      Response.json({ data: { repository } }, { status: 502, statusText: 'private marker' }),
+    );
+    request.mockResolvedValueOnce(new Response('{private marker'));
+    for (let i = 0; i < 3; i++) {
+      const result = await fetchRepoActivity('fake', repo.full_name, limits).catch(
+        (error: unknown) => error,
+      );
+      expect(result).toBeInstanceOf(RefreshError);
+      expect(String(result)).not.toContain('private marker');
+    }
+    expect(request).toHaveBeenCalledTimes(3);
   } finally {
     request.mockRestore();
   }
