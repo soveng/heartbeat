@@ -37,7 +37,7 @@ const quiet = {
 
 const cache = { 'cache-control': 'public, max-age=0, must-revalidate' };
 const feed = (overrides = {}) => Response.json({ ...quiet, ...overrides }, { headers: cache });
-const verify = (after?: string) => checkFeed(base, after, noWait, now);
+const verify = (after?: string) => checkFeed(base, after, { strict: true, pause: noWait, now });
 
 describe('publication smoke', () => {
   test('accepts quiet coverage through twelve hours only', async () => {
@@ -64,6 +64,7 @@ describe('publication smoke', () => {
     expect((await verify(quiet.generatedAt)).generatedAt).toBe(at(0));
     for (const [input, options] of request.mock.calls) {
       expect(String(input)).toBe('https://example.test/dashboard/data/events.json');
+      expect(options?.redirect).toBe('manual');
       expect(options?.method ?? 'GET').toBe('GET');
     }
   });
@@ -75,7 +76,9 @@ describe('publication smoke', () => {
     const request = spyOn(network, 'fetch')
       .mockResolvedValueOnce(feed({ generatedAt: previous, coverage: undefined }))
       .mockResolvedValueOnce(feed({ generatedAt }));
-    expect((await checkFeed(base, previous, noWait, clock)).generatedAt).toBe(generatedAt);
+    expect((await checkFeed(base, previous, { pause: noWait, now: clock })).generatedAt).toBe(
+      generatedAt,
+    );
     expect(request).toHaveBeenCalledTimes(2);
   });
 
@@ -92,31 +95,44 @@ describe('publication smoke', () => {
 
   test('rejects regression, missing output and uncertainty without retry', async () => {
     const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(Response.redirect('https://other.test/data/events.json', 302))
       .mockResolvedValueOnce(feed())
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockRejectedValueOnce(new Error('timeout'));
+    await expect(verify(at(-1))).rejects.toThrow('302');
     await expect(verify(at(-1))).rejects.toThrow('regressed');
     await expect(verify(at(-1))).rejects.toThrow('404');
     await expect(verify(at(-1))).rejects.toThrow('uncertain');
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledTimes(4);
   });
 });
 
 describe('site smoke', () => {
   test('checks each GET under the deployed base and rejects HTML in either asset', async () => {
-    const html =
+    const image = 'https://heartbeat.sovereignengineering.io/soveng-og-logo.jpg';
+    const valid =
+      `<meta property="og:image" content="${image}">
+      <meta property="og:image:secure_url" content="${image}">
+      <meta name="twitter:image" content="${image}">` +
       '<title>heartbeat Sovereign Engineering</title><script src="./assets/index.js"></script><link rel="stylesheet" href="/dashboard/assets/index.css">';
+    let html = valid;
     const headers = new Headers({
       ...cache,
       'content-type': 'text/html',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; script-src 'self'",
+      'content-security-policy':
+        "default-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'",
       'x-frame-options': 'DENY',
       'permissions-policy': 'camera=()',
       'referrer-policy': 'strict-origin-when-cross-origin',
     });
     let wrongAsset = '';
-    const request = spyOn(network, 'fetch').mockImplementation(async (url) => {
+    let redirect: string | null = null;
+    const request = spyOn(network, 'fetch').mockImplementation(async (url, options) => {
+      if (redirect !== null && String(url) === base + redirect) {
+        expect(options?.redirect).toBe('manual');
+        return Response.redirect('https://other.test/', 302);
+      }
       if (String(url) === base.href) return new Response(html, { headers });
       if (String(url) === base + 'soveng-og-logo.jpg') {
         return new Response(Uint8Array.of(255, 216, 255), {
@@ -137,6 +153,22 @@ describe('site smoke', () => {
     for (wrongAsset of ['js', 'css'])
       await expect(checkSite(base, true)).rejects.toThrow('HTML at');
     wrongAsset = '';
+    for (redirect of ['', 'assets/index.js', 'assets/index.css', 'soveng-og-logo.jpg']) {
+      await expect(checkSite(base, true)).rejects.toThrow('302');
+    }
+    redirect = null;
+    for (const path of ['/index.js', '../index.js', 'https://other.test/dashboard/index.js']) {
+      html = valid.replace('./assets/index.js', path);
+      await expect(checkSite(base, true)).rejects.toThrow('outside deployed base');
+    }
+    for (html of [
+      valid.replace(image, image + '.bad'),
+      valid.replace('twitter:image', 'missing'),
+      valid.replace('og:image:secure_url', 'og:image'),
+    ]) {
+      await expect(checkSite(base, true)).rejects.toThrow('social image');
+    }
+    html = valid;
     headers.delete('x-frame-options');
     await expect(checkSite(base, true)).rejects.toThrow('x-frame-options');
     await checkSite(base, false);

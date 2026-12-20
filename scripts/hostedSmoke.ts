@@ -21,8 +21,12 @@ function revalidate(headers: Headers) {
 }
 
 // One GET per resource. Limit decoded bytes even when content-length is absent or compressed.
-async function read(url: URL, ...types: string[]) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(15_000), cache: 'no-store' });
+async function read(url: URL, strict: boolean, ...types: string[]) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(15_000),
+    cache: 'no-store',
+    redirect: strict ? 'manual' : 'follow',
+  });
   const { body, headers, status } = response;
   const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (status !== 200 || !body || !type || !types.includes(type)) {
@@ -48,8 +52,12 @@ async function read(url: URL, ...types: string[]) {
   return { headers, bytes: Buffer.concat(chunks), url: new URL(response.url || url) };
 }
 
-async function readFeed(base: URL, previous?: number) {
-  const { headers, bytes } = await read(new URL('data/events.json', base), 'application/json');
+async function readFeed(base: URL, strict: boolean, previous?: number) {
+  const { headers, bytes } = await read(
+    new URL('data/events.json', base),
+    strict,
+    'application/json',
+  );
   revalidate(headers);
   const json: unknown = JSON.parse(bytes.toString());
   const parsed = CurrentDatasetSchema.safeParse(json);
@@ -72,8 +80,15 @@ async function readFeed(base: URL, previous?: number) {
 export async function checkFeed(
   base: URL,
   after?: string,
-  pause = () => Bun.sleep(30_000),
-  now = Date.now,
+  {
+    strict = false,
+    pause = () => Bun.sleep(30_000),
+    now = Date.now,
+  }: {
+    strict?: boolean;
+    pause?: () => Promise<void>;
+    now?: () => number;
+  } = {},
 ) {
   if (after !== undefined && ['invalid', 'future'].includes(snapshotAge(after, now()))) {
     throw new Error('expected a valid previous generation');
@@ -81,7 +96,7 @@ export async function checkFeed(
   const previous = after === undefined ? undefined : Date.parse(after);
 
   for (let attempt = 0; ; attempt++) {
-    const data = await readFeed(base, previous).catch((error) => {
+    const data = await readFeed(base, strict, previous).catch((error) => {
       throw new Error(`feed verification failed, publication uncertain. ${error.message}`);
     });
     if (data) {
@@ -100,10 +115,13 @@ export async function checkFeed(
 }
 
 export async function checkSite(base: URL, strict: boolean) {
-  const root = await read(base, 'text/html');
+  const root = await read(base, strict, 'text/html');
   requireHeader(root.headers, 'x-content-type-options', 'nosniff');
   if (strict) {
     revalidate(root.headers);
+    for (const directive of ["script-src 'self'", "connect-src 'self'", "base-uri 'none'"]) {
+      requireHeader(root.headers, 'content-security-policy', directive);
+    }
     for (const [header, value] of Object.entries(strictHeaders)) {
       requireHeader(root.headers, header, value);
     }
@@ -115,7 +133,20 @@ export async function checkSite(base: URL, strict: boolean) {
 
   const js = new Set<string>();
   const css = new Set<string>();
-  new HTMLRewriter()
+  // Preview mounts keep production metadata. Probe the same image in this build.
+  const card = new URL('https://heartbeat.sovereignengineering.io/soveng-og-logo.jpg');
+  const tags = ['property="og:image"', 'property="og:image:secure_url"', 'name="twitter:image"'];
+  const rewriter = new HTMLRewriter();
+  const images = tags.map((tag) => {
+    const values: (string | null)[] = [];
+    rewriter.on(`meta[${tag}]`, {
+      element(element) {
+        values.push(element.getAttribute('content'));
+      },
+    });
+    return values;
+  });
+  rewriter
     .on('script[src]', {
       element(element) {
         const src = element.getAttribute('src');
@@ -129,7 +160,11 @@ export async function checkSite(base: URL, strict: boolean) {
       },
     })
     .transform(html);
+  if (strict && images.some((values) => values.length !== 1 || values[0] !== card.href)) {
+    throw new Error('missing or invalid social image metadata');
+  }
   if (!js.size || !css.size) throw new Error('missing JS or CSS reference');
+  if ([...js].some((path) => css.has(path))) throw new Error('JS and CSS share a path');
 
   for (const path of [...js, ...css]) {
     const url = new URL(path, root.url);
@@ -137,7 +172,7 @@ export async function checkSite(base: URL, strict: boolean) {
       throw new Error('asset outside deployed base');
     }
     const types = js.has(path) ? ['application/javascript', 'text/javascript'] : ['text/css'];
-    const asset = await read(url, ...types);
+    const asset = await read(url, strict, ...types);
     if (/^\s*</.test(asset.bytes.toString())) throw new Error(`HTML at ${url.pathname}`);
     if (strict) {
       requireHeader(asset.headers, 'cache-control', 'max-age=31536000');
@@ -145,7 +180,7 @@ export async function checkSite(base: URL, strict: boolean) {
     }
   }
 
-  const image = await read(new URL('soveng-og-logo.jpg', root.url), 'image/jpeg');
+  const image = await read(new URL(card.pathname.slice(1), root.url), strict, 'image/jpeg');
   if (!image.bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
     throw new Error('invalid OpenGraph JPEG');
   }
@@ -162,7 +197,7 @@ async function main() {
   const after = args.find((arg) => arg.startsWith('--after='))?.slice('--after='.length);
   const strict =
     args.includes('--strict-headers') || process.env.HOSTED_SMOKE_STRICT_HEADERS === '1';
-  const data = await checkFeed(base, after);
+  const data = await checkFeed(base, after, { strict });
   console.log(
     `ok - ${after ? 'advanced' : 'fresh'} generation ${data.generatedAt}, ${data.events.length} events`,
   );
