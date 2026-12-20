@@ -142,3 +142,61 @@ describe('fetchRepoActivity', () => {
     }
   });
 });
+
+test('stops requests on HTTP and GraphQL rate signals, then recovers', async () => {
+  const request = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+  try {
+    for (const [response, message] of [
+      [
+        Response.json(
+          { data: { repository } },
+          { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '123' } },
+        ),
+        'reset at epoch 123',
+      ],
+      [
+        new Response('private marker', { status: 429, headers: { 'retry-after': '60' } }),
+        'retry after 60s',
+      ],
+      [
+        Response.json({ errors: [{ type: 'RATE_LIMITED', message: 'private marker' }] }),
+        'GitHub rate limit',
+      ],
+    ] as const) {
+      request.mockResolvedValueOnce(response);
+      await expect(fetchRepoActivity('fake', repo.full_name, limits)).rejects.toThrow(message);
+    }
+    request.mockResolvedValueOnce(
+      Response.json(fullPage, { headers: { 'retry-after': 'hidden' } }),
+    );
+    await expect(listPublicOwnerRepos('org', { token: 'fake' })).rejects.toThrow(
+      /^GitHub rate limit$/,
+    );
+    await expect(
+      fetchRepoActivity('fake', repo.full_name, limits, AbortSignal.abort()),
+    ).rejects.toThrow('cancelled');
+    request.mockResolvedValueOnce(Response.json({ data: { repository } }));
+    expect(await fetchRepoActivity('fake', repo.full_name, limits)).toMatchObject({
+      repo: repo.full_name,
+    });
+    expect(request).toHaveBeenCalledTimes(5);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test('times out an in-flight request and passes cancellation to fetch', async () => {
+  const deadline = AbortSignal.timeout(10);
+  const pending = new Promise<Response>((_, reject) => {
+    deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
+  });
+  const request = spyOn(globalThis, 'fetch').mockReturnValue(pending);
+  try {
+    await expect(fetchRepoActivity('fake', repo.full_name, limits, deadline)).rejects.toThrow(
+      'timed out',
+    );
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBeTrue();
+  } finally {
+    request.mockRestore();
+  }
+});

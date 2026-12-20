@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { RefreshError } from './refreshError';
+import { RefreshError, requestSignal } from './refreshError';
 import { listPublicOwnerRepos } from './github';
 
 export const DEFAULT_PROJECTS_JSON_URL =
@@ -52,6 +52,7 @@ type BuildOptions = {
 
 type LoadRepoConfigOptions = BuildOptions & {
   projectsSource?: string;
+  signal?: AbortSignal;
   listOwnerRepos?: GithubOwnerRepoLister;
 };
 
@@ -168,16 +169,19 @@ export async function buildRepoGroupsFromProjects(
   };
 }
 
-async function readProjectsSource(source: string): Promise<string> {
+async function readProjectsSource(source: string, signal: AbortSignal): Promise<string> {
   if (/^https?:\/\//i.test(source)) {
-    const res = await fetch(source, { redirect: 'error' });
+    const res = await fetch(source, { redirect: 'error', signal });
     if (!res.ok) throw new RefreshError(`Catalog HTTP ${res.status}`);
     return await res.text();
   }
-  return await readFile(source, 'utf8');
+  return await readFile(source, { encoding: 'utf8', signal });
 }
 
-export async function loadShowcaseProjects(source?: string): Promise<{
+export async function loadShowcaseProjects(
+  source?: string,
+  run?: AbortSignal,
+): Promise<{
   source: string;
   projects: ShowcaseProject[];
 }> {
@@ -188,13 +192,15 @@ export async function loadShowcaseProjects(source?: string): Promise<{
       : /^https?:\/\//i.test(resolvedSource)
         ? 'remote'
         : 'local';
+  const signal = requestSignal(run);
   try {
-    const raw = await readProjectsSource(resolvedSource);
+    const raw = await readProjectsSource(resolvedSource, signal);
     return {
       source: label,
       projects: ShowcaseProjectsSchema.parse(JSON.parse(raw)),
     };
   } catch (error) {
+    if (signal.aborted) throw new RefreshError('Catalog request cancelled or timed out');
     if (error instanceof RefreshError) throw error;
     throw new RefreshError(`Cannot read or parse ${label} catalog`);
   }
@@ -203,10 +209,11 @@ export async function loadShowcaseProjects(source?: string): Promise<{
 export async function loadRepoConfig(
   options: LoadRepoConfigOptions = {},
 ): Promise<RepoGroupConfig> {
-  const loaded = await loadShowcaseProjects(options.projectsSource);
+  const signal = options.signal ?? AbortSignal.timeout(10 * 60_000);
+  const loaded = await loadShowcaseProjects(options.projectsSource, signal);
   return await buildRepoGroupsFromProjects(
     loaded.projects,
-    options.listOwnerRepos ?? listPublicOwnerRepos,
+    options.listOwnerRepos ?? ((owner) => listPublicOwnerRepos(owner, { signal })),
     {
       additionalOwners: options.additionalOwners ?? ['soveng'],
       source: loaded.source,
