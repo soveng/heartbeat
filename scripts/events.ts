@@ -19,12 +19,12 @@ export const IssueSchema = z.object({
   title: z.string(),
   url,
   createdAt: timestamp,
-  closedAt: timestamp.nullable(),
+  closedAt: z.nullable(timestamp),
   author: actor,
 });
 
 export const PrSchema = IssueSchema.extend({
-  mergedAt: timestamp.nullable(),
+  mergedAt: z.nullable(timestamp),
   merged: z.boolean(),
   mergedBy: actor,
 }).refine((pr) => pr.merged === (pr.mergedAt !== null));
@@ -34,7 +34,7 @@ export const ReleaseSchema = z.object({
   name: z.string().nullable(),
   url,
   isDraft: z.boolean(),
-  publishedAt: timestamp.nullable(),
+  publishedAt: z.nullable(timestamp),
   author: actor,
 });
 

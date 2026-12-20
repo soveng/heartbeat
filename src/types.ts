@@ -1,4 +1,6 @@
-import { z } from 'zod';
+import { z } from 'zod/mini';
+
+z.config(z.locales.en());
 
 export const EVENT_TYPES = [
   'commit',
@@ -36,7 +38,7 @@ export const EventSchema = z.object({
 });
 export type Event = z.infer<typeof EventSchema>;
 
-const count = z.int().nonnegative();
+const count = z.int().check(z.nonnegative());
 
 export const CatalogCoverageSchema = z.object({
   source: z.string(),
@@ -48,7 +50,7 @@ export const CatalogCoverageSchema = z.object({
 export type CatalogCoverage = z.infer<typeof CatalogCoverageSchema>;
 
 const CoverageSchema = z.object({
-  requested: z.int().positive(),
+  requested: z.int().check(z.positive()),
   successful: count,
   missing: z.literal(0),
   failed: z.literal(0),
@@ -56,45 +58,47 @@ const CoverageSchema = z.object({
   ownersRequested: count,
   ownersResolved: count,
   sampled: z.literal(true),
-  omittedFuture: count.optional(),
-  capped: z
-    .object({ commits: count, pullRequests: count, issues: count, releases: count })
-    .optional(),
+  omittedFuture: z.optional(count),
+  capped: z.optional(
+    z.object({ commits: count, pullRequests: count, issues: count, releases: count }),
+  ),
 });
 
 export const DatasetSchema = z
   .object({
     generatedAt: instant,
-    windowDays: z.int().positive(),
+    windowDays: z.int().check(z.positive()),
     repos: z.array(z.string()),
-    groups: z.record(z.string(), z.array(z.string())).default({}),
-    catalog: CatalogCoverageSchema.optional(),
-    coverage: CoverageSchema.optional(),
-    aliases: z.record(z.string(), z.string()).optional(),
+    groups: z._default(z.record(z.string(), z.array(z.string())), {}),
+    catalog: z.optional(CatalogCoverageSchema),
+    coverage: z.optional(CoverageSchema),
+    aliases: z.optional(z.record(z.string(), z.string())),
     events: z.array(EventSchema),
   })
-  .refine(({ coverage, catalog, groups, repos, events, aliases = {} }) => {
-    if (!coverage) return !Object.keys(aliases).length; // Older snapshots cannot establish completeness.
-    if (!catalog || !catalog.projectCount) return false;
-    const names = new Set(repos);
-    const groupNames = [...Object.keys(groups), ...catalog.emptyGroups];
-    return (
-      coverage.successful === coverage.requested &&
-      coverage.ownersResolved === coverage.ownersRequested &&
-      names.size === repos.length &&
-      coverage.requested === names.size + Object.keys(aliases).length &&
-      Object.entries(aliases).every(([alias, repo]) => !names.has(alias) && names.has(repo)) &&
-      Object.values(coverage.capped ?? {}).every((n) => n <= names.size) &&
-      new Set(events.map((event) => event.id)).size === events.length &&
-      Object.keys(catalog.groupCounts).length === groupNames.length &&
-      new Set(groupNames).size === groupNames.length &&
-      groupNames.every((group) => catalog.groupCounts[group] === (groups[group]?.length ?? 0)) &&
-      Object.values(groups).every((members) => members.every((repo) => names.has(repo))) &&
-      events.every((event) => names.has(event.repo))
-    );
-  }, 'Inconsistent snapshot coverage');
+  .check(
+    z.refine(({ coverage, catalog, groups, repos, events, aliases = {} }) => {
+      if (!coverage) return !Object.keys(aliases).length; // Older snapshots cannot establish completeness.
+      if (!catalog || !catalog.projectCount) return false;
+      const names = new Set(repos);
+      const groupNames = [...Object.keys(groups), ...catalog.emptyGroups];
+      return (
+        coverage.successful === coverage.requested &&
+        coverage.ownersResolved === coverage.ownersRequested &&
+        names.size === repos.length &&
+        coverage.requested === names.size + Object.keys(aliases).length &&
+        Object.entries(aliases).every(([alias, repo]) => !names.has(alias) && names.has(repo)) &&
+        Object.values(coverage.capped ?? {}).every((n) => n <= names.size) &&
+        new Set(events.map((event) => event.id)).size === events.length &&
+        Object.keys(catalog.groupCounts).length === groupNames.length &&
+        new Set(groupNames).size === groupNames.length &&
+        groupNames.every((group) => catalog.groupCounts[group] === (groups[group]?.length ?? 0)) &&
+        Object.values(groups).every((members) => members.every((repo) => names.has(repo))) &&
+        events.every((event) => names.has(event.repo))
+      );
+    }, 'Inconsistent snapshot coverage'),
+  );
 
-export const CurrentDatasetSchema = DatasetSchema.safeExtend({
+export const CurrentDatasetSchema = z.safeExtend(DatasetSchema, {
   coverage: CoverageSchema,
   catalog: CatalogCoverageSchema,
 });
