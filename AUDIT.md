@@ -1,0 +1,177 @@
+# Heartbeat audit and recovery plan
+
+2026-12-20 UTC · Analysis only · [Detailed implementation plan and review](PLAN.md)
+
+**Restore trustworthy updates first.** [Production feed](https://heartbeat.sovereignengineering.io/data/events.json) stopped July 31. Every event now falls outside the advertised 90-day window. Keep static delivery, compact git log and shareable filters. No evidence yet for a rewrite.
+
+**Release blocker** · Two quiet repos and two missing repos produced identical JSON. Reject zero successful lookups before writing. Allow verified zero activity. [Controlled challenges](#controlled-challenges) show why.
+
+## Ratings
+
+26 lanes on a 5-point scale. 1 means core function broken, 3 usable with gaps, 5 verified against intended behavior. Confidence applies to observed scope.
+
+| Lane          | Score | Confidence | Basis                                                                    |
+| ------------- | ----: | ---------- | ------------------------------------------------------------------------ |
+| Correctness   |     1 | High       | Disabled schedule, broken default, stale activity                        |
+| Security      |     3 | Medium     | Static boundary and response headers good. Build permissions unverified  |
+| Simplicity    |     4 | High       | One static feed. Five URL subscriptions and duplicated selection logic   |
+| Maintenance   |     2 | High       | Clean local gates miss production failure                                |
+| Organization  |     4 | High       | Clear fetch, normalization and UI modules. Mixed filter responsibilities |
+| Performance   |     3 | Medium     | Small transfer, costly list updates on throttled CPU                     |
+| Accessibility |     2 | High       | Low contrast, weak focus and state cues, long keyboard path              |
+| Consistency   |     3 | High       | Distinctive log and mark. Old catalog, palette and copy                  |
+
+### Prevention review
+
+Engineering-playbook `c9aadf0` gives six prevention levels in `PREVENTION.md`. Applied its caller checks and testing examples. Ratings and 12 extra product and delivery lanes are specific to Heartbeat.
+
+| Lane                     | Score | Confidence | Evidence and next decision                                                                                                      |
+| ------------------------ | ----: | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Architecture             |     3 | High       | Fetcher loses coverage before packaging. Decide what can ship before writing JSON.                                              |
+| Static enforcement       |     3 | High       | Strict TS and shared Zod shapes. Timestamps are strings and GraphQL types assume valid nodes. Validate before counting success. |
+| Runtime evidence         |     2 | High       | Real smoke CLI catches malformed arrays but accepts stale and all-missing snapshots. Require age and coverage.                  |
+| Formal reasoning         |     2 | Medium     | Two-repo fixtures exposed ambiguous coverage and double counting. Keep bounded tests. No proof tooling needed.                  |
+| Documentation and skills |     3 | High       | README leads to real commands but broken default and excess token scope. One offline example and check command would help.      |
+| Human decisions          |     3 | Medium     | Branch and hook ownership documented. Partial publication, age limit and incident response still need owner decisions.          |
+
+### Product and delivery review
+
+| Lane                             | Score | Confidence | Evidence and next decision                                                                               |
+| -------------------------------- | ----: | ---------- | -------------------------------------------------------------------------------------------------------- |
+| Product contract                 |     2 | High       | "Live" suggests current activity. Show snapshot time, sampling limits and missing coverage separately.   |
+| Data integrity                   |     2 | High       | 0 duplicate IDs in July. Synthetic future and mixed-precision rows expose time handling errors.          |
+| Reliability and recovery         |     2 | High       | Thrown errors preserve output. All-null input overwrites it. Guard before write.                         |
+| Observability                    |     1 | High       | Hook succeeded. Strict smoke accepted July data on replay. Check age outside refresh job.                |
+| Test sensitivity                 |     2 | High       | One deliberate fault caught, two survived. Targeted skip still exits 0. Verify critical case identities. |
+| CI and packaging                 |     2 | High       | Clean build passes without feed. Deploy build passed with all repos missing. Exercise final artifact.    |
+| Dependencies and reproducibility |     4 | Medium     | Frozen clean install reproduced both assets. Pinned CI runtime still untested.                           |
+| Privacy                          |     3 | Medium     | No browser GitHub calls. Local fixture path reached packaged JSON. Check source labels and build access. |
+| Compatibility and navigation     |     3 | High       | Shared queries reload. Two transferred repo labels persist. Preserve aliases and current Back behavior.  |
+| Mobile usability                 |     2 | High       | Search can push results over a screen away. Test disclosure with long repo and actor names.              |
+| Search and sharing               |     3 | Medium     | Canonical and card metadata present. Empty HTML body content before JS. Actual card crawlers untested.   |
+| Contributor and agent workflow   |     3 | Medium     | Normal checks repeatable. No documented offline, end-to-end example. Fresh-reader time unmeasured.       |
+
+## Findings and ranked backlog
+
+Ranked by impact. Follow [phase order](#phases-and-approval-gates) for dependencies. Effort S = one change, M = related changes, L = separate project. Risk covers changes in behavior. Paths relative to Heartbeat.
+
+### P0 · Restore freshness
+
+1. **Critical · Maintenance · M, medium risk.** [Workflow state](https://api.github.com/repos/soveng/heartbeat/actions/workflows/refresh.yml) returned `disabled_inactivity`. [Scheduled run 325](https://github.com/soveng/heartbeat/actions/runs/30660781309) succeeded July 31 at 19:53 UTC. Snapshot generated 26 seconds after run start. GitHub [disables inactive public schedules after 60 days](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). `.github/workflows/refresh.yml:5-28` posts every six hours at minute 17 when enabled. Hook acceptance leaves publication unverified. After A1–A3 and separate approval, verify Pages, re-enable and observe two scheduled advances. Use existing external uptime monitoring if available. A disabled job cannot report its own absence.
+2. **Critical · Correctness · S, low risk.** [Default under main](https://raw.githubusercontent.com/soveng/website/main/src/data/showcaseProjects.json) returned 404. [master/content/projects.json](https://raw.githubusercontent.com/soveng/website/master/content/projects.json) returned 200, SHA-256 identical to website checkout. Update `scripts/repoSources.ts:5-6`, README and `scripts/repoSources.test.ts`, which mocks the response and trusts the configured constant. Keep explicit source → `SOVENG_PROJECTS_JSON` → default. Require SEC-08 fixture, secondary links, path and URL overrides. Live metadata names old URL. Pages override unknown. July snapshot predates September 10 catalog commit. July cause cannot be inferred from today's 404.
+3. **High · Security · S, medium risk.** README:22 recommends [write-capable public_repo](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps). Owner REST excludes private/archived repos. Direct GraphQL references lack public visibility checks. Release conversion falls back to creation time when unpublished. Raw source path/URL reaches logs and public catalog. See `scripts/github.ts:36-43,88-150`, `scripts/events.ts:releaseToEvents`, `scripts/fetch.ts:79-92,175`. Verify public-read build credentials before live rebuild. Test exclusions for nonpublic repos and drafts. Publish safe source labels. No private data exposure observed. Preserve published prereleases.
+4. **Critical · Correctness · M, medium risk.** `scripts/fetch.ts:94-100,119-150,186-189` accepted 144 null results. Two-repo replay replaced prior local build with an empty feed. Require A1 below, stage validated file then rename. Test interrupted writes. Independent of item 2.
+5. **High · Correctness · S, low risk.** `src/App.tsx:78-99,135-143`, `Timeline.tsx:35-48`, `index.html`. Old feed looks current until footer. Empty feed blames filters. Simulated 404 asks visitors to run Bun. Show UTC snapshot age up top, stale text after proposed 12 h, separate no-data/no-match/error states, retry and reset. Replace "Live" in metadata. Check old schema without catalog and all states offline. Prepare the logic with ingestion. Defer visible changes to V.1.
+
+#### Additional release gates
+
+These extend items 1–5. Run before authorizing hosted recovery.
+
+- **A1 · High · Data integrity · M, medium risk.** `scripts/fetch.ts:119-159` increments success before normalization. Assign exactly one outcome per repo after validation. Track failed owner expansion separately. Require successes + missing + failures = requested, positive successes, zero errors and explicit missing counts. Block unresolved required owners. Fail closed on unexpected losses until owner sets partial policy. Keep quiet control passing. Old snapshots lacking health remain readable with coverage unknown.
+- **A2 · High · CI and testing · S, low risk.** `package.json`, `.github/workflows/ci.yml`. After A1, use one local CI command. Feed a two-repo fixture through fetch, package and strict smoke. Assert matching event IDs, repo coverage and generation in dist. Failure must leave prior bytes intact. Require exact file, suite and test name for release-critical cases, no skipped substitutions. Verify built-in JUnit on pinned Bun first. Avoid a second suite or fixed global count.
+- **A3 · High · Observability · S, low risk.** `scripts/hostedSmoke.ts:146-156`, `.github/workflows/refresh.yml`. After A1, separate hook accepted, dataset built and snapshot served. Reject invalid, future or stale generation even on HTTP 200. Test 12 h boundary and 1 ms beyond. Require a newer snapshot within a bounded wait after refresh. Compare served identity with expected artifact when available. On uncertain response, inspect build and public state before resending. No automatic second POST.
+
+### P1 · Make results readable and honest
+
+6. **High · Correctness · M, medium risk.** `scripts/github.ts:89-150,173`, `scripts/events.ts:prToEvents,issueToEvents`. First page only. 12 repos hit 100 commits, one hit 50 PR opens, two hit 20 releases. Caps indicate possible omissions. PRs/issues ordered by update, releases by creation. A 90-day cutoff cannot guarantee completeness. Label sampled coverage, record pageInfo per connection. Closed events credit original author. Closer may differ. Explain actor semantics. Preserve existing filters. Require cap and actor fixtures before considering pagination.
+7. **High · Accessibility · M, low risk.** `src/components/FilterBar.tsx:43-80,139-177,208-220`, `EventRow.tsx:39-80`, `Timeline.tsx:40-56`. Chrome sRGB on opaque zinc-950 gave 4.12, 2.58 and 1.91 to 1 for zinc-500/600/700. Affects mobile titles, times, counts and controls. First 12 Tabs reached input and disclosure. Filled input has no outline. Accessibility tree gets placeholder name, plain dates/sigils, generic clear buttons. Add real labels, pressed/expanded states, named clears, heading outside reset button, main, day headings, event text, one polite count, skip links and visible focus. Require ≥4.5 to 1 text, ≥3 to 1 focus, keyboard path past results, focus retained after expansion. Check sticky overlays too.
+8. **High · Accessibility · M, medium risk.** Same components. At 360 px, typing `a` moved first day from y=277 to 1,389. No way to collapse matches during query. 412/500 titles clipped at 360, 456/500 at 640. Two FIPS owners share short label. Keep search immediate, expose matches via count/disclosure, disambiguate collisions, allow full title on touch and focus. Require results visible, no sideways scroll at 320–768, desktop density unchanged. Coordinate with item 7.
+9. **High · Performance · M, medium risk.** `Timeline.tsx:5-49` slices before grouping. July 23 shows 72 of 95 as if complete. 500 initial rows cost 5,118 DOM elements. Three expansions reach 20,318. Compare 100 vs 200 initial rows and smaller increments, label split days as shown/total. Keep all results reachable, order, stable focus and filter reset. Require ≥30% lower median slow clear time across matched runs, no worse first content or scroll. Avoid virtualization unless still necessary.
+10. **Medium · Time and ordering · S, low risk.** `scripts/fetch.ts:66-69,112-139`, `src/types.ts`. After A1, normalize valid timestamps to UTC, compare instants and break ties by ID. Define inclusive cutoff and upper limit with explicit clock tolerance. Count rejected dates. Test either side of both bounds and mixed precision.
+
+### P2 · Reduce maintenance cost
+
+11. **Medium · Simplicity and organization · S, medium risk.** `src/lib/useUrlSet.ts:8-68`, `useUrlString.ts`, `App.tsx:41-66,99`, `FilterBar.tsx:93-114,156`. Deselecting last group leaves `groups=`, clear button and all results. Five replace calls on reset. Query defers chips only. Share one parser/writer and group union, normalize empty selections, derive totals once per dataset. Test existing comma lists, unknown params, hash, reset, reload and navigation. Keep replace semantics unless owner requests history per action.
+12. **Medium · Correctness · M, medium risk.** `scripts/repoSources.ts:151-161`, `scripts/github.ts:173`, `scripts/fetch.ts:129-139`. Exact-string sets, unused canonical name, no final event dedup. Hosted links map `contextvm/ts-sdk` to `ContextVM/sdk` and `pablof7z/tenex` to `tenex-chat/tenex`. No duplicate IDs or descending-order violations found. After item 6, map aliases across groups. Test case variants, transfers, malformed escapes and GitHub links. Avoid changing published identifiers without migration.
+13. **Medium · Consistency · S, low risk.** `src/index.css`, `FilterBar.tsx:179`, `App.tsx:135-151`. Parent domain redirects successfully. Footer "create a PR" links to Heartbeat although catalog lives elsewhere. After items 7–8 compare proposal below. Require correct contribution paths and owner visual approval.
+
+### P3 · Fold into related work
+
+14. **Low · Maintenance · S, low risk.** `scripts/tooling.test.ts` checks Bun's version shape. Several tests pin prose. CI builds without generated data. Prefer behavioral fixture checks and essential deploy invariants. `public/og-image.jpg` and `soveng-og-logo.jpg` byte-identical. Keep public alias unless redirect verified. No first-load savings from deletion. Fold docs into owning changes.
+
+## Verified data path
+
+Website `scripts/generate-projects.js:readProjectData` reads `content/projects.json`. Existing Zod importer accepted 230 projects vs hosted 154. Path override tested, remote override mocked. With owner calls stubbed empty, 144 distinct direct repos, 48 SEC-08, 46 absent from hosted list, 77 skipped links, 28 projects without links. SEC-00 legitimately has no GitHub repo. Four owner lookups pending including soveng. Never treat stub counts as production totals.
+
+Primary, links and extraLinks → base owner/repo or owner expansion → cached owner REST pages of 100, org then user on 404 → cohort sets plus soveng → one serial GraphQL request per unique repo → default branch commits, PR/issue transitions, releases → repo/type/native ID → lower cutoff, descending string sort → Zod → ignored JSON → Pages static build. Browser revalidates JSON, parses again, unions groups, intersects search/repo/type/dev, groups by UTC day. No visitor GitHub API traffic.
+
+Budget at least 144 activity requests plus ≥4 owner pages for current catalog if all direct repos queried. No explicit retry budget or per-request deadline. Capture remaining quota/reset and failures. Stop on exhausted quota, bound transient retries, respect retry instructions. Review cost before extending cursors. 104/141 hosted repos had no rows. Snapshot cannot distinguish quiet from missing.
+
+## Baseline
+
+**Live** · 2,940 events across 141 configured repos, 154 catalog entries and 58 skipped links. Generated 2026-07-31 19:53:35 UTC. One fresh incognito 1280×800 navigation. HTML first byte 340 ms. Five responses, 279,282 transfer bytes including browser header estimates. Encoded bodies 277,782 B, including JSON 189,120 B (1,185,283 decoded), JS 81,510 B (270,426 decoded), CSS 4,115 B. JSON started 640 ms, ended 824 ms. Preview visibility delayed paint, so use local measurements below. JS and CSS bytes match clean local build. Hosted commit unverified.
+
+**Cold local replay** · Chrome 159.0.8154.107 headless, fresh contexts, loopback, no-store, Brotli quality 5, production build plus July snapshot. Encoded local JSON 148,275 B. Three runs per profile, two for synthetic stress. Slow = 4× CPU slowdown, 150 ms latency, 1.6 Mbps down, 750 kbps up. Stress = 14,700 rows repeating each event five times with distinct IDs and title suffixes. Artificial repetition compresses unusually well. Medians in ms. No measured layout shifts before input.
+
+| View            |   FCP / LCP | Main task / script | Layout / style | Long tasks / longest | Search / clear / more | JS heap MiB start → end |
+| --------------- | ----------: | -----------------: | -------------: | -------------------: | --------------------: | ----------------------: |
+| 1440×900        |   156 / 408 |          369 / 130 |        62 / 79 |              3 / 102 |       164 / 186 / 173 |              6.2 → 10.9 |
+| 360×800         |   108 / 388 |          402 / 122 |        58 / 99 |              3 / 129 |       119 / 175 / 128 |              6.2 → 10.9 |
+| 360 slow        | 1036 / 2844 |         1567 / 548 |      237 / 294 |              5 / 478 |       548 / 601 / 514 |              6.1 → 10.3 |
+| 360 slow stress | 1110 / 3308 |         1883 / 561 |      187 / 288 |            6–7 / 380 |       751 / 669 / 442 |             11.8 → 16.7 |
+
+CDP task time through 500 ms after rows plus two animation callbacks. Script, layout and style are components. Heap sampled without forced GC, excludes DOM/native memory. Three synthetic `fips`/clear cycles then three expansions per run. Dispatch through second animation callback, pooled by action. Latency proxy, excludes real input delay and may miss deferred chips. Slow normal LCP ranged 2.57–3.60 s. Repeat paired before/after. No field INP or leak claim.
+
+Separate 90-step scroll, 40 px per callback. Median/p95 callback gaps 33/50 ms desktop 1440×800, 17/17 ms narrow 4× CPU. One run each. Displayed frames unmeasured. No basis for animation or blur changes yet. JSON minification reduced decoded bytes to 965,751 but increased local Brotli to 150,310. Prioritize DOM work.
+
+## Theme decision
+
+[Parent](https://soveng.com/) uses EB Garamond display type, DM Mono labels. [Projects archive](https://soveng.com/projects/) uses 14 px mono search. Borrow archive controls and colors from website `src/styles/foundation-home.css:1`, `projects-community.css:17-22`.
+
+- Proposed dark log. Ink #080808, bone #eee8dd, muted #a7a29a. Red #ed3238 for small rule and focus. Keep lowercase heartbeat, mark/reset, native mono, seven sigils and event colors, day separators, sticky desktop controls, 14 px rows on 28 px pitch. Square outlined chips, 8 px spacing, underline links on focus/hover. No added fonts.
+- Narrow view. Keep short labels and title prefix. Wrap long titles on demand, show count before expanding repo list. Link brand to soveng.com, footer to project archive, catalog edits and Heartbeat source. Preserve upstream credit.
+- Alternative for review only. DM Mono in header if measured width and font cost acceptable. Skip large serif hero, site menu, scenes, forced pauses and scroll interception. Compare identical filters, stale state, long names and all event colors at 320, 360, 640 and 1440 px.
+
+## Dependencies and defensive controls
+
+- 3 runtime declarations, 17 dev, 224 lock entries including platform alternatives. Installed direct versions match lock. React and React DOM 19.2.6 plus scheduler, Zod 4.4.3. Vite 8.0.11, plugin-react 6.0.1, TypeScript 6.0.3, Tailwind and plugin 4.3.0, Octokit GraphQL 9.0.3, ESLint 10.3.0, Prettier 3.8.3. No new packages needed.
+- Keep Zod boundary validation. Measure Zod Mini or build-only full validation with a small browser guard before removing checks. Octokit's nine-package dependency tree serves one build query. Native fetch optional if tests preserve GraphQL errors on HTTP 200, auth, quota reporting and timeouts. No visitor byte savings. Plain CSS could remove Tailwind and plugin when touching most components. Current CSS costs 4.1 kB encoded, so defer conversion.
+- Pin CI actions to reviewed revisions, explicit contents read, disable checkout credential persistence. Keep refresh permissions empty and hook secret isolated. Verify no production credentials on untrusted previews. Use frozen installs and existing dependency update alerts. No package advisory or exploit testing. Revisit versions for supported runtime, fixes or measured savings.
+- Hosted root CSP, JSON nosniff, frame, referrer and permissions policies observed. HTML and JSON revalidate, hashed assets immutable for one year. Keep self-only script and connection policies. Test stricter style policy against dynamic sticky offsets before dropping inline styles. Canonical root and social metadata present, JPEG 200, local 1200×630. Robots path returns app HTML 200. JS-free crawlers see empty root. Add static description, timestamp or noscript data link. Check actual social unfurls separately.
+
+**Rewrite option, L effort and high parity risk.** Keep fetcher and schema. Bun builds initial semantic HTML with recent rows, plain CSS and one small TypeScript module for native controls, URL state and incremental DOM. Load full JSON for direct filters, search or expansion. Avoid duplicate initial rows and mixed snapshot versions. Keep DOM text insertion safe, keyboard order and native scroll. Could retire React, Vite, Tailwind and related plugins. Costs include manual state reconciliation, first-search delay and cache consistency. Prototype separately only if item 9 misses target. Require ≥50% less initial encoded JS, faster slow-device interactions, working unfiltered links without JS and full URL/accessibility parity. Otherwise discard.
+
+## Phases and approval gates
+
+Follow the [implementation plan](PLAN.md#approval-and-sequence). Local CI runs before visual changes and again before GitHub delivery.
+
+| Phase                    | Work                                                                           | Exit                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| A · Local recovery       | Catalog, visibility, coverage, atomic writes, smoke and local CI               | Offline recovery verified without presentation changes                |
+| C · Correctness          | Event semantics, URL state, paging logic and performance trials                | Behavior verified against fixtures                                    |
+| D · Cleanup              | Dependencies, duplication, tests and documentation                             | All nonvisual corrections complete. Combined revision passes local CI |
+| V · Final implementation | Visitor states, accessibility and mobile layout first. Theme and branding last | Compare captures and repeat browser checks                            |
+| E · Verification         | Full local CI, regression checks and report                                    | Verified local candidate                                              |
+| GitHub delivery          | Authorized branch push, PR and merge via `gh`                                  | Verify resulting master tree                                          |
+| B · Hosted recovery      | Separately authorized Pages and scheduler work                                 | Confirm two scheduled advances and independent age checks             |
+
+Keep scoped `issue/NN-short-name` branches. Preserve MIT © 2026 Gigi, OpenSats history and upstream/master. Portable fixes for later extraction include day counts, URL normalization, accessible filters and health checks. Keep brand, catalog, Cloudflare and Bun choices local. Update README and changelog alongside changes. Keep one offline README example. Defer AGENTS, STYLE and CONTRIBUTING until a repeated error warrants them. No tracked audit/backlog at baseline. Tracker returned no open issues.
+
+## Verification record
+
+- Heartbeat master `0a2a9cf34ebf51e54e3fcd4a78b754e1e12a9dbe`, one worktree, clean start. Website master `b1633d583b0464cfaa872962904f6a5d4431cb13`, read only. Two unrelated untracked website images left untouched.
+- First build used temporary archive, existing dependencies and ignored May 26 snapshot. Bun 1.3.6, Node 26.15.0. CI and Pages instructions pin Bun 1.3.3. Vite requires Node ^20.19 or ≥22.12, ESLint ^20.19, ^22.13 or ≥24. Document compatible Node alongside Bun, verify actual Pages Node. Local `bun test` passed 25 tests, 101 assertions. `bun run typecheck`, `bun run lint`, `bun run format:check`, `bun run build` passed. Node DEP0205 warning during build. Pinned Bun 1.3.3 unverified.
+- Existing Chrome and Playwright outside project, production output replayed with schema-checked hosted snapshot. `?q=fips` restored 211 rows on reload, adding SEC-01 yielded zero. Back/Forward between distinct URLs restored 211 and 100 rows. Chip edits replace current entry. No horizontal document overflow at tested widths. Reduced motion retained 150 ms transitions. Keyboard sample and accessibility tree only.
+- No live activity fetch, hook invocation or hosted mutation. Deployment build and smoke CLI exercised locally only. Cloudflare settings, token permissions, current GitHub expansion, browser zoom, physical device, screen reader and iOS remain unverified. Android device tools failed twice at startup. iOS unavailable.
+
+### Controlled challenges
+
+| Experiment                                                               | Working control                                                                                              | Challenge and observation                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Publication, `scripts/fetch.ts:94-150`                                   | Two successful lookups with no activity pass                                                                 | Enumerated all 16 ordered pairs of active, quiet, null and thrown error at fixed time. All seven pairs containing errors blocked. All nine others passed. Quiet/quiet and null/null produced identical JSON. Active/quiet and active/null also matched. |
+| Recovery, `package.json` deploy-build                                    | Mocked GraphQL error on HTTP 200 exited 1 before build. Prior public and dist files stayed byte-identical    | Two null repositories without GraphQL errors exited 0, replacing both files with zero rows. Next healthy run restored two known commits. Synthetic cases, no claim about frequency on GitHub.                                                           |
+| Coverage, `scripts/github.ts:36-59`                                      | Direct plus expanded repo, two activity calls                                                                | Both owner endpoints returned 404. Fetch reported 1/1 successful. Owner disappeared from denominator. A separate null commit node test reported two successes plus one failure for two repos. Publication blocked.                                      |
+| Time, `scripts/fetch.ts:66-69,112-139`                                   | At 2026-12-20 00:00 UTC, included Sep 21 00:00 UTC, excluded 1 ms earlier                                    | Accepted Dec 21, dropped invalid date silently, placed exact cutoff before a row 1 ms newer with fractional seconds. Hypothetical input, July order verified.                                                                                           |
+| Package, `.github/workflows/ci.yml`                                      | Fixture build copied expected JSON byte-for-byte                                                             | Clean source build passed without `dist/data/events.json`. CI tests compilation. Pages uses a separate fetch-first command.                                                                                                                             |
+| Smoke, `scripts/hostedSmoke.ts:146-185`                                  | Recovered feed passed. Missing JSON, null events array and absent frame header each failed                   | Strict mode passed July data, `not-a-date`, packaged all-null and valid quiet feeds on loopback. Eight requests per complete run. HEAD and GET for HTML, JSON, image and first JS asset. No CSS or browser rendering check.                             |
+| Test sensitivity, `scripts/fetch.test.ts`, `scripts/repoSources.test.ts` | Allowing one failure instead of zero broke intended `UnhealthyFetchError` assertion. Restoring source passed | Wrong catalog URL and exclusive cutoff each passed all 25 tests independently. Add literal URL expectation and exact boundary cases.                                                                                                                    |
+| Selection, Bun 1.3.6                                                     | Misspelled test name alone or file alone exited 1                                                            | Valid file plus missing file exited 0. Skipped focused case exited 0 with zero passes. JUnit showed 25 → 24 → 25 actual passes across clean, skipped and restored runs.                                                                                 |
+
+### Reproduction and scope
+
+- Re-audit used separate `git archive HEAD` copies. First sandboxed install failed on temporary directory access. Setup failures excluded. Clean `bun install --frozen-lockfile --offline --backend=copy` with writable Bun temp installed 179 packages. Formatting, tests, types, lint and build passed on clean install. No change to lock. Fault copy used same dependencies, own output. Restored source and reran tests.
+- Selection witness in `scripts/fetch.test.ts`, suite `buildDatasetFromConfig`. Run `bun test ./scripts/fetch.test.ts -t 'records unexpected fetch failures without writing a healthy summary'`. Prefix pattern with X for absent-name control. In disposable copy only, mark same case skipped. Compare `bun test --reporter=junit --reporter-outfile=results.xml` for actual passes by file, suite and name. Confirmed three assertions on restored case.
+- Local CLI replay used temporary Bun preload to replace fetch with synthetic replies. One direct repo, one soveng REST result, one recent commit each. Compare success, null and thrown errors. Run `bun run deploy-build`, compare pre/post files, then `bun run hosted:smoke http://127.0.0.1:PORT --strict-headers` against loopback with fixture headers. Temporary drivers excluded from repo. Permanent regression tests pending approval.
+- Rechecked [live filter](https://heartbeat.sovereignengineering.io/?q=fips) at 211 rows. Workflow still disabled. SHA-256 prefixes match downloaded July replay data and clean local assets. Feed `2f5f60c229c4a230`, JS `8bce2b7f953035fc`, CSS `053e6f0cd30ee436`, lock `10f8f6eca4793e7e`. Same workload and assets as baseline. Reused prior timings. For future paired trials verify ordered row identities after every action, record misses and tails, alternate run order and exclude competing builds. Two animation callbacks alone cannot prove delivery.
+
+**Next decision** · See [approval scopes](PLAN.md#approval-and-sequence). The detailed plan governs execution order. Hosted actions always require separate authorization.
