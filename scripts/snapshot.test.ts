@@ -1,0 +1,65 @@
+import { describe, expect, test } from 'bun:test';
+import { CurrentDatasetSchema, DatasetSchema, snapshotAge } from '../src/types';
+
+const generatedAt = '2026-01-01T00:00:00.000Z';
+const legacy = { generatedAt, windowDays: 90, repos: ['a/b'], events: [] };
+const catalog = {
+  source: 'local',
+  projectCount: 1,
+  skippedLinkCount: 0,
+  emptyGroups: [],
+  groupCounts: { SEC: 1 },
+};
+const coverage = {
+  requested: 1,
+  successful: 1,
+  missing: 0,
+  failed: 0,
+  unattempted: 0,
+  ownersRequested: 1,
+  ownersResolved: 1,
+  sampled: true,
+} as const;
+const current = { ...legacy, groups: { SEC: legacy.repos }, catalog, coverage };
+
+describe('snapshot coverage', () => {
+  test('accepts legacy snapshots for reading and complete quiet snapshots for publication', () => {
+    expect(DatasetSchema.parse(legacy).coverage).toBeUndefined();
+    expect(CurrentDatasetSchema.safeParse(legacy).success).toBeFalse();
+    expect(CurrentDatasetSchema.parse(current)).toEqual(current);
+  });
+
+  test('rejects inconsistent counts, unknown repos and missing sampling', () => {
+    for (const change of [
+      { requested: 2 },
+      { successful: 0 },
+      { missing: 1 },
+      { failed: 1 },
+      { unattempted: 1 },
+      { ownersResolved: 0 },
+      { sampled: undefined },
+      { requested: 0, successful: 0 },
+    ]) {
+      expect(
+        DatasetSchema.safeParse({ ...current, coverage: { ...coverage, ...change } }).success,
+      ).toBeFalse();
+    }
+    for (const change of [
+      { repos: ['other/repo'] },
+      { repos: [] },
+      { catalog: undefined },
+      { groups: {} },
+      { generatedAt: '2026-02-30T00:00:00Z' },
+    ]) {
+      expect(CurrentDatasetSchema.safeParse({ ...current, ...change }).success).toBeFalse();
+    }
+  });
+});
+
+test('freshness includes twelve hours but rejects future or invalid generation', () => {
+  const now = Date.parse('2026-01-01T12:00:00Z');
+  expect(snapshotAge(generatedAt, now)).toBe('fresh');
+  expect(snapshotAge(generatedAt, now + 1)).toBe('stale');
+  expect(snapshotAge('2026-01-01T12:00:00.001Z', now)).toBe('future');
+  expect(snapshotAge('2026-02-30T00:00:00Z', now)).toBe('invalid');
+});
