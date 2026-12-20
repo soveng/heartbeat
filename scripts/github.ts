@@ -1,5 +1,6 @@
 import { failureReason, RefreshError, requestSignal, StopRefresh } from './refreshError';
 import { z } from 'zod';
+import type { REQUEST_LIMITS } from '../src/types';
 import {
   CommitSchema,
   type GitHubRepoActivity,
@@ -148,12 +149,7 @@ const CONNECTIONS = ['commits', 'pullRequests', 'issues', 'releases'] as const;
 export type Connection = (typeof CONNECTIONS)[number];
 export type FetchedActivity = GitHubRepoActivity & { capped: Connection[] };
 
-export type RepoFetchLimits = {
-  commits: number;
-  prs: number;
-  issues: number;
-  releases: number;
-};
+export type RepoFetchLimits = typeof REQUEST_LIMITS;
 
 const REPO_QUERY = /* GraphQL */ `
   query Repo(

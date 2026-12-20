@@ -16,6 +16,7 @@ export const EventTypeSchema = z.enum(EVENT_TYPES);
 export type EventType = z.infer<typeof EventTypeSchema>;
 
 export const STALE_AFTER_MS = 12 * 60 * 60 * 1000;
+export const REQUEST_LIMITS = { commits: 100, prs: 50, issues: 50, releases: 20 };
 const instant = z.iso.datetime({ offset: true });
 
 export function snapshotAge(generatedAt: string, nowMs: number) {
@@ -73,13 +74,29 @@ export const DatasetSchema = z
     catalog: z.optional(CatalogCoverageSchema),
     coverage: z.optional(CoverageSchema),
     aliases: z.optional(z.record(z.string(), z.string())),
+    canonicalNames: z.optional(z.record(z.string(), z.string())),
     events: z.array(EventSchema),
   })
   .check(
-    z.refine(({ coverage, catalog, groups, repos, events, aliases = {} }) => {
-      if (!coverage) return !Object.keys(aliases).length; // Older snapshots cannot establish completeness.
+    z.refine(({ coverage, catalog, groups, repos, events, aliases = {}, canonicalNames }) => {
+      if (!coverage) return !Object.keys(aliases).length && !canonicalNames;
       if (!catalog || !catalog.projectCount) return false;
       const names = new Set(repos);
+      // Canonical names only add search terms. They cannot replace a requested spelling.
+      if (canonicalNames) {
+        const known = new Set(
+          [...repos, ...Object.keys(aliases)].map((name) => name.toLowerCase()),
+        );
+        for (const [name, repo] of Object.entries(canonicalNames)) {
+          if (
+            !/^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(name) ||
+            known.has(name.toLowerCase()) ||
+            !names.has(repo)
+          )
+            return false;
+          known.add(name.toLowerCase());
+        }
+      }
       const membership = Object.values(groups);
       const groupNames = [...Object.keys(groups), ...catalog.emptyGroups];
       return (

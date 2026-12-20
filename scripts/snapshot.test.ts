@@ -50,6 +50,9 @@ describe('snapshot coverage', () => {
     for (const change of [
       { repos: ['other/repo'] },
       { aliases: { 'x/y': 'absent/repo' }, coverage: { ...coverage, requested: 2, successful: 2 } },
+      { canonicalNames: { 'x/y': 'absent/repo' } },
+      { canonicalNames: { 'A/B': 'a/b' } },
+      { canonicalNames: { invalid: 'a/b' } },
       { repos: [] },
       { catalog: undefined },
       { groups: {} },

@@ -256,6 +256,7 @@ test('merges transferred names across groups without changing historical IDs', a
   );
   expect(dataset.repos).toEqual([first, second]);
   expect(dataset.aliases).toEqual({ [sdk]: first, [tenex]: second, [tenex.toUpperCase()]: second });
+  expect(dataset.canonicalNames).toBeUndefined();
   expect(dataset.coverage).toMatchObject({ requested: 5, successful: 5, capped: { commits: 2 } });
   expect(dataset.groups).toEqual({ 'SEC-01': [first, second], other: [first, second] });
   expect(dataset.catalog.groupCounts.other).toBe(2);
@@ -264,6 +265,41 @@ test('merges transferred names across groups without changing historical IDs', a
     'pablof7z/tenex:commit:abc',
   ]);
   expect(dataset.events[0].url).toContain('ContextVM/sdk');
+});
+
+test('records a current name for a lone historical request, even when quiet', async () => {
+  const dataset = await buildDatasetFromConfig(config, {
+    generatedAt,
+    fetchActivity: async (repo) =>
+      repo === 'owner/a' ? active('New/Name') : { ...active('New/Quiet'), commits: [] },
+  });
+  expect(dataset.canonicalNames).toEqual({ 'New/Name': 'owner/a', 'New/Quiet': 'owner/b' });
+  expect(dataset.aliases).toBeUndefined();
+  expect(dataset.repos).toEqual(config.repos);
+  expect(dataset.coverage.requested).toBe(2);
+  expect(dataset.events.map((event) => event.id)).toEqual(['owner/a:commit:New/Name-commit']);
+});
+
+test('merges identical and shifted alias pages with one cap per repository', async () => {
+  for (const shift of [0, 1]) {
+    const dataset = await buildDatasetFromConfig(config, {
+      generatedAt,
+      fetchActivity: async (repo, limits) => {
+        expect(limits).toEqual({ commits: 100, prs: 50, issues: 50, releases: 20 });
+        const response = active('owner/b');
+        response.capped = ['commits'];
+        response.commits = Array.from({ length: limits.commits }, (_, index) => ({
+          ...response.commits[0],
+          oid: String(index + (repo === 'owner/b' ? shift : 0)),
+        }));
+        return response;
+      },
+    });
+    expect(dataset.repos).toEqual(['owner/a']);
+    expect(dataset.coverage).toMatchObject({ requested: 2, successful: 2, capped: { commits: 1 } });
+    expect(dataset.events).toHaveLength(100 + shift);
+    expect(new Set(dataset.events.map((event) => event.id)).size).toBe(100 + shift);
+  }
 });
 
 test('rejects conflicting events for the same canonical identity', async () => {

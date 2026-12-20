@@ -1,7 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { CurrentDatasetSchema, type CatalogCoverage, type Event } from '../src/types';
+import {
+  CurrentDatasetSchema,
+  REQUEST_LIMITS,
+  type CatalogCoverage,
+  type Event,
+} from '../src/types';
 import {
   fetchRepoActivity,
   githubToken,
@@ -14,7 +19,6 @@ import { loadRepoConfig, type RepoGroupConfig } from './repoSources';
 import { failureReason, RefreshError, StopRefresh } from './refreshError';
 
 const WINDOW_DAYS = 90;
-const LIMITS = { commits: 100, prs: 50, issues: 50, releases: 20 };
 const OUT_PATH = resolve(import.meta.dir, '../public/data/events.json');
 
 type FetchDatasetOptions = {
@@ -67,6 +71,7 @@ function catalogCoverage(config: RepoGroupConfig): CatalogCoverage {
 }
 
 type Repository = {
+  name: string;
   requests: string[];
   capped: Set<Connection>;
   events: Map<string, Event>;
@@ -79,6 +84,7 @@ function mergeActivity(
 ) {
   const canonical = activity.repo.toLowerCase();
   const source: Repository = repositories.get(canonical) ?? {
+    name: activity.repo,
     requests: [],
     capped: new Set(),
     events: new Map(),
@@ -123,7 +129,7 @@ export async function buildDatasetFromConfig(
     }
     health.unattempted--;
     try {
-      const activity = await options.fetchActivity(repo, LIMITS);
+      const activity = await options.fetchActivity(repo, REQUEST_LIMITS);
       if (!activity) {
         health.missing++;
         record(index + 1, 'Repository not found or inaccessible');
@@ -146,6 +152,7 @@ export async function buildDatasetFromConfig(
   const cutoff = new Date(generatedAt.getTime() - WINDOW_DAYS * 86_400_000).toISOString();
   const events: Event[] = [];
   const aliases: Record<string, string> = {};
+  const canonicalNames: Record<string, string> = {};
   const capped = { commits: 0, pullRequests: 0, issues: 0, releases: 0 };
   let omittedFuture = 0;
   for (const [canonical, source] of repositories) {
@@ -153,6 +160,8 @@ export async function buildDatasetFromConfig(
     const repo =
       source.requests.find((name) => name.toLowerCase() !== canonical) ?? source.requests[0];
     for (const name of source.requests) if (name !== repo) aliases[name] = repo;
+    if (!source.requests.some((name) => name.toLowerCase() === canonical))
+      canonicalNames[source.name] = repo;
     for (const key of source.capped) capped[key]++;
     // All timestamps use UTC with millisecond precision.
     for (const event of source.events.values()) {
@@ -177,6 +186,7 @@ export async function buildDatasetFromConfig(
     repos,
     groups,
     ...(Object.keys(aliases).length ? { aliases } : {}),
+    ...(Object.keys(canonicalNames).length ? { canonicalNames } : {}),
     catalog: catalogCoverage({ ...config, groups }),
     coverage: { ...health, sampled: true, omittedFuture, capped },
     events,
