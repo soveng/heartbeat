@@ -9,6 +9,17 @@ Adapted from [OpenSats/heartbeat](https://github.com/OpenSats/heartbeat).
 Keep the [MIT notice and Gigi credit](LICENSE), [upstream history](CHANGELOG.md)
 and `upstream` remote pointing to OpenSats.
 
+## Read the feed
+
+The UTC fetch time appears above the filters. Snapshots older than 12 hours
+show a stale label and remain readable. Expand the coverage note to see the
+sampling limits. Older snapshots can have unknown coverage.
+
+Search by repo name, then open the repo count to browse matches. Selected
+repos stay visible when the list closes. Use the event title disclosure to
+read a long title. Split days show the number displayed over the matching
+total. The timeline starts at 500 rows and adds up to 500 at a time.
+
 ## Develop
 
 Use Bun 1.3.3 (pinned) and Node 26.15.0 (tested). Start in a clean checkout.

@@ -26,8 +26,10 @@ describe('Timeline', () => {
 
     expect(html).toContain(`event ${INITIAL_VISIBLE_EVENTS - 1}`);
     expect(html).not.toContain(`event ${INITIAL_VISIBLE_EVENTS}`);
-    expect(html).toContain('show 1 more');
+    expect(html).toContain('Show 1 more');
     expect(html).toContain(`${INITIAL_VISIBLE_EVENTS.toLocaleString()} of ${events.length}`);
+    expect(html).toContain(`>${INITIAL_VISIBLE_EVENTS}/${events.length}</span>`);
+    expect(html.match(/role="status"/g)).toHaveLength(1);
   });
 
   test('does not show the control when all rows are visible', () => {
@@ -36,7 +38,7 @@ describe('Timeline', () => {
     );
 
     expect(html).toContain('event 0');
-    expect(html).not.toContain('show');
+    expect(html).not.toContain('Show 1 more');
   });
 });
 

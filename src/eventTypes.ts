@@ -25,7 +25,7 @@ export const EVENT_TYPE_META: Record<EventType, EventTypeMeta> = {
   pr_closed: {
     label: 'PR closed',
     sigil: 'x',
-    colorClass: 'text-zinc-500',
+    colorClass: 'text-zinc-400',
   },
   issue_opened: {
     label: 'issue opened',

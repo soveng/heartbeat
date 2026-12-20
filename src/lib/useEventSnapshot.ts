@@ -35,11 +35,12 @@ export function useEventSnapshot() {
 
   const generatedAt = 'data' in state ? state.data.generatedAt : undefined;
   const freshness = useSnapshotAge(generatedAt);
-  return { state, freshness, retry };
+  return { state, freshness, retry } as const;
 }
 
 function useSnapshotAge(generatedAt: string | undefined) {
-  const getAge = () => (generatedAt === undefined ? null : snapshotAge(generatedAt, Date.now()));
+  const getAge = (): ReturnType<typeof snapshotAge> | null =>
+    generatedAt === undefined ? null : snapshotAge(generatedAt, Date.now());
   const subscribe = useCallback(
     (onChange: () => void) => {
       if (generatedAt === undefined) return () => {};
@@ -66,5 +67,5 @@ function useSnapshotAge(generatedAt: string | undefined) {
     [generatedAt],
   );
 
-  return useSyncExternalStore(subscribe, getAge);
+  return useSyncExternalStore<ReturnType<typeof snapshotAge> | null>(subscribe, getAge);
 }

@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Show UTC fetch time, stale status and sampling coverage near the filters.
+  Distinguish quiet feeds from empty filter results and offer retry on failure.
+- Add keyboard navigation, split-day counts and title disclosure. Keep repo
+  matches collapsed until opened, with selected repos always visible.
+
 - Adapted Heartbeat for Sovereign Engineering projects and
   `heartbeat.sovereignengineering.io`.
 - Replaced static repo YAML files with a GitHub-backed import from the

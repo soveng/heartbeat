@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEventSnapshot } from './lib/useEventSnapshot';
 import { useUrlFilters } from './lib/useUrlFilters';
 import {
   filterEvents,
+  findDuplicateRepoNames,
   matchRepoNames,
   reposInGroups,
   resolveRepoSelection,
@@ -11,17 +12,33 @@ import {
 import { filterKey } from './lib/timelinePage';
 import { Timeline } from './components/Timeline';
 import { FilterBar } from './components/FilterBar';
+import { SnapshotInfo } from './components/SnapshotInfo';
 
 export function App() {
-  const { state: snapshot } = useEventSnapshot();
+  const { state: snapshot, freshness, retry } = useEventSnapshot();
   const data = 'data' in snapshot ? snapshot.data : null;
 
   const { filters, control, update, reset } = useUrlFilters();
   const query = filters.q.trim().toLowerCase();
+  const [reposExpanded, setReposExpanded] = useState(false);
+  const resultsRef = useRef<HTMLElement>(null);
+  const lastRowControl = useRef<Element | null>(null);
+  const markUrl = `${import.meta.env.BASE_URL}soveng-mark.svg`;
+
+  const resetAll = () => {
+    reset();
+    setReposExpanded(false);
+  };
+
+  useLayoutEffect(() => {
+    const target = lastRowControl.current;
+    lastRowControl.current = null;
+    if (target && !target.isConnected) resultsRef.current?.focus();
+  }, [filters]);
 
   // Track the filter bar's height so day headers in the Timeline can
   // stick just below it on desktop instead of being hidden behind it.
-  const filterBarRef = useRef<HTMLDivElement>(null);
+  const filterBarRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = filterBarRef.current;
     if (!el) return;
@@ -31,17 +48,20 @@ export function App() {
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [data]);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.removeProperty('--filter-bar-h');
+    };
+  }, []);
 
-  const { repoNames, totals } = useMemo(() => {
+  const { repoNames, totals, duplicateRepoNames } = useMemo(() => {
     const repoNames = new Set(data?.repos);
     const totals: Record<string, number> = {};
     for (const event of data?.events ?? []) {
       repoNames.add(event.repo);
       totals[event.type] = (totals[event.type] ?? 0) + 1;
     }
-    return { repoNames, totals };
+    return { repoNames, totals, duplicateRepoNames: findDuplicateRepoNames(repoNames) };
   }, [data]);
   const groupRepos = useMemo(
     () => (data ? reposInGroups(data.groups, filters.groups) : null),
@@ -74,35 +94,23 @@ export function App() {
     [data, criteria],
   );
   const pagingKey = useMemo(() => filterKey(criteria), [criteria]);
-  const onSelectRepo = useCallback((repo: string) => update({ repos: new Set([repo]) }), [update]);
+  const onSelectRepo = useCallback(
+    (repo: string) => {
+      lastRowControl.current = document.activeElement;
+      update({ repos: new Set([repo]) });
+    },
+    [update],
+  );
   const onSelectActor = useCallback(
-    (actor: string) => update({ devs: new Set([actor]) }),
+    (actor: string) => {
+      lastRowControl.current = document.activeElement;
+      update({ devs: new Set([actor]) });
+    },
     [update],
   );
   const onToggleRepo = (repo: string) => {
     update({ repos: toggleRepoSelection(filters.repos, repo, aliases) });
   };
-
-  if ('message' in snapshot) {
-    return (
-      <div className="p-6 text-red-400">
-        <p>Failed to load events: {snapshot.message}</p>
-        <p className="text-zinc-500 text-sm mt-2">
-          Run <code className="text-zinc-300">bun run fetch</code> first to populate{' '}
-          <code className="text-zinc-300">public/data/events.json</code>.
-        </p>
-      </div>
-    );
-  }
-
-  if (!data) {
-    return <div className="p-6 text-zinc-500">loading...</div>;
-  }
-
-  const generated = new Date(data.generatedAt);
-  const generatedLabel = isNaN(generated.getTime())
-    ? 'never'
-    : generated.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
   const fmt = (n: number) => n.toLocaleString();
   const statParts: string[] = [];
@@ -116,55 +124,147 @@ export function App() {
   pushStat(totals.issue_opened ?? 0, 'issue opened', 'issues opened');
   pushStat(totals.issue_closed ?? 0, 'issue closed', 'issues closed');
   pushStat(totals.release ?? 0, 'release');
-  const catalogStatus = data.catalog
+  const catalogStatus = data?.catalog
     ? `${fmt(data.catalog.projectCount)} project(s) - ${fmt(data.catalog.skippedLinkCount)} skipped link(s) - ${fmt(data.catalog.emptyGroups.length)} empty group(s)`
     : null;
 
+  const retrySnapshot = () => {
+    resultsRef.current?.focus({ preventScroll: true });
+    retry();
+  };
+  const clearResults = () => {
+    resultsRef.current?.focus();
+    resetAll();
+  };
+
   return (
     <div className="min-h-full">
-      <div ref={filterBarRef} className="sm:sticky sm:top-0 z-10">
-        <FilterBar
-          repos={data.repos}
-          groups={data.groups}
-          filteredRepos={repoChips}
-          groupFilter={control('groups')}
-          repoFilter={{
-            ...control('repos'),
-            selected: repoSelection,
-            toggle: onToggleRepo,
-          }}
-          typeFilter={control('types')}
-          actorFilter={control('devs')}
-          repoQuery={filters.q}
-          setRepoQuery={(q) => update({ q })}
-          resetFilters={reset}
-        />
-      </div>
-      <Timeline
-        events={filtered}
-        filterKey={pagingKey}
-        onSelectRepo={onSelectRepo}
-        onSelectActor={onSelectActor}
-      />
-      <footer className="px-3 py-4 text-xs text-zinc-600 border-t border-zinc-900 space-y-1">
-        <div>
-          {fmt(data.events.length)} events: {statParts.join(', ')}
+      <a
+        href="#results"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-30 focus:bg-zinc-900 focus:p-2"
+      >
+        Skip to activity
+      </a>
+      <header
+        ref={filterBarRef}
+        className="z-10 space-y-2 border-b border-zinc-700 bg-zinc-950 px-3 py-2 sm:sticky sm:top-0 sm:max-h-[62vh] sm:overflow-y-auto"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={resetAll}
+              className="shrink-0 cursor-pointer transition-opacity hover:opacity-80"
+              title="Reset all filters"
+              aria-label="Reset all filters"
+            >
+              <img src={markUrl} alt="" className="h-7 w-7 filter-[brightness(0)_invert(1)]" />
+            </button>
+            <h1 className="text-base font-medium text-zinc-100">heartbeat</h1>
+          </div>
+          <a
+            href="https://sovereignengineering.io"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-right text-xs text-zinc-400 hover:text-zinc-200"
+          >
+            by Sovereign Engineering
+          </a>
         </div>
-        <div>
-          last fetched {generatedLabel} - window {data.windowDays}d - {data.repos.length} repo(s)
-        </div>
-        {catalogStatus && <div title={data.catalog?.source}>catalog {catalogStatus}</div>}
-        <div>
+        {data && (
+          <>
+            <SnapshotInfo data={data} freshness={freshness} />
+            <FilterBar
+              groups={data.groups}
+              filteredRepos={repoChips}
+              duplicateRepoNames={duplicateRepoNames}
+              reposExpanded={reposExpanded}
+              setReposExpanded={setReposExpanded}
+              groupFilter={control('groups')}
+              repoFilter={{
+                ...control('repos'),
+                selected: repoSelection,
+                toggle: onToggleRepo,
+              }}
+              typeFilter={control('types')}
+              actorFilter={control('devs')}
+              repoQuery={filters.q}
+              setRepoQuery={(q) => update({ q })}
+            />
+          </>
+        )}
+      </header>
+      <main id="results" ref={resultsRef} tabIndex={-1}>
+        {snapshot.status === 'loading' && (
+          <p role="status" className="p-6 text-zinc-400">
+            Loading activity…
+          </p>
+        )}
+        {'message' in snapshot && (
+          <div className="space-y-3 p-6">
+            <p role="status" className="text-red-300">
+              {snapshot.status === 'malformed'
+                ? 'Activity data is unreadable.'
+                : 'Could not load activity.'}
+            </p>
+            <button
+              type="button"
+              onClick={retrySnapshot}
+              className="rounded border border-zinc-400 px-2 py-1"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {snapshot.status === 'quiet' && (
+          <p role="status" className="px-3 py-8 text-zinc-400">
+            No activity in this snapshot’s {snapshot.data.windowDays}-day window.
+          </p>
+        )}
+        {snapshot.status === 'ready' && (
+          <>
+            <Timeline
+              events={filtered}
+              filterKey={pagingKey}
+              duplicateRepoNames={duplicateRepoNames}
+              onSelectRepo={onSelectRepo}
+              onSelectActor={onSelectActor}
+            />
+            {!filtered.length && (
+              <div className="px-3 pb-8">
+                <button
+                  type="button"
+                  onClick={clearResults}
+                  className="rounded border border-zinc-400 px-2 py-1"
+                >
+                  Clear all filters
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+      <footer className="space-y-1 border-t border-zinc-700 px-3 py-4 text-xs text-zinc-400">
+        {data && (
+          <>
+            <p>
+              {fmt(data.events.length)} total events
+              {statParts.length > 0 ? ` · ${statParts.join(', ')}` : ''}
+            </p>
+            {catalogStatus && <p>catalog {catalogStatus}</p>}
+          </>
+        )}
+        <p>
           repo missing?{' '}
           <a
             href="https://github.com/soveng/heartbeat"
             target="_blank"
             rel="noreferrer noopener"
-            className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            className="text-zinc-300 hover:text-zinc-100"
           >
             create a PR
           </a>
-        </div>
+        </p>
       </footer>
     </div>
   );

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Event } from '../types';
 import { EventRow } from './EventRow';
 import { countEventsByDay, timelinePage } from '../lib/timelinePage';
@@ -9,13 +9,20 @@ const VISIBLE_EVENT_STEP = 500;
 type Props = {
   events: Event[];
   filterKey: string;
+  duplicateRepoNames?: ReadonlySet<string>;
   onSelectRepo?: (repo: string) => void;
   onSelectActor?: (actor: string) => void;
 };
 
 export const Timeline = memo(TimelineImpl);
 
-function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props) {
+function TimelineImpl({
+  events,
+  filterKey,
+  duplicateRepoNames,
+  onSelectRepo,
+  onSelectActor,
+}: Props) {
   const [page, setPage] = useState<{ filterKey: string; limit: number } | null>(null);
   const limit = page?.filterKey === filterKey ? page.limit : INITIAL_VISIBLE_EVENTS;
   if (page && page.filterKey !== filterKey) setPage(null);
@@ -25,23 +32,43 @@ function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props)
   const shown = Math.min(limit, events.length);
   const hiddenCount = events.length - shown;
 
-  if (events.length === 0) {
-    return <div className="text-zinc-500 px-2 py-8">No events match the current filters.</div>;
-  }
+  const list = useRef<HTMLDivElement>(null);
+  const focusAfterExpansion = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const index = focusAfterExpansion.current;
+    focusAfterExpansion.current = null;
+    if (index === null) return;
+    list.current?.querySelectorAll<HTMLAnchorElement>('[data-event-title]')[index]?.focus();
+  }, [shown]);
+
+  const countLabel =
+    shown === 0
+      ? 'No events match the current filters.'
+      : `Showing ${shown.toLocaleString()} of ${events.length.toLocaleString()} matching ${events.length === 1 ? 'event' : 'events'}`;
 
   return (
-    <div className="pb-12">
-      {groups.map(({ date, events: dayEvents, shown: shownToday }) => (
+    <div ref={list}>
+      <p role="status" className="px-3 py-2 text-xs text-zinc-400">
+        {countLabel}
+      </p>
+      {groups.map(({ date, events: dayEvents, shown: shownToday, total }) => (
         <section key={date}>
-          <div className="sticky top-0 sm:top-(--filter-bar-h) bg-zinc-950/95 backdrop-blur px-2 py-1 text-zinc-500 text-xs border-b border-zinc-900">
+          <h2
+            aria-label={`${date}, ${shownToday === total ? total : `${shownToday} of ${total}`} events`}
+            className="sticky top-0 z-1 border-b border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-300 sm:top-(--filter-bar-h)"
+          >
             {`---- ${date} ----`}
-            <span className="ml-2 text-zinc-700">{shownToday}</span>
-          </div>
+            <span className="ml-2 text-zinc-400">
+              {shownToday === total ? total : `${shownToday}/${total}`}
+            </span>
+          </h2>
           <div>
-            {dayEvents.map((e) => (
+            {dayEvents.map((event) => (
               <EventRow
-                key={e.id}
-                event={e}
+                key={event.id}
+                event={event}
+                duplicateRepoNames={duplicateRepoNames}
                 onSelectRepo={onSelectRepo}
                 onSelectActor={onSelectActor}
               />
@@ -50,10 +77,13 @@ function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props)
         </section>
       ))}
       {hiddenCount > 0 && (
-        <div className="px-2 py-4 text-xs text-zinc-600">
+        <div className="px-3 py-4 text-xs text-zinc-400">
           <button
             type="button"
-            onClick={() =>
+            onClick={(e) => {
+              if (hiddenCount <= VISIBLE_EVENT_STEP && document.activeElement === e.currentTarget) {
+                focusAfterExpansion.current = shown;
+              }
               setPage((previous) => {
                 const previousLimit =
                   previous?.filterKey === filterKey ? previous.limit : INITIAL_VISIBLE_EVENTS;
@@ -61,15 +91,12 @@ function TimelineImpl({ events, filterKey, onSelectRepo, onSelectActor }: Props)
                   filterKey,
                   limit: Math.min(previousLimit + VISIBLE_EVENT_STEP, events.length),
                 };
-              })
-            }
-            className="border border-zinc-800 px-2 py-1 text-zinc-500 hover:text-zinc-300 hover:border-zinc-700 transition"
+              });
+            }}
+            className="border border-zinc-500 px-2 py-1 hover:border-zinc-300 hover:text-zinc-100 transition-colors"
           >
-            show {Math.min(VISIBLE_EVENT_STEP, hiddenCount).toLocaleString()} more
+            Show {Math.min(VISIBLE_EVENT_STEP, hiddenCount).toLocaleString()} more
           </button>
-          <span className="ml-2">
-            {shown.toLocaleString()} of {events.length.toLocaleString()}
-          </span>
         </div>
       )}
     </div>
