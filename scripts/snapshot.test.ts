@@ -19,6 +19,8 @@ const coverage = {
   ownersRequested: 1,
   ownersResolved: 1,
   sampled: true,
+  capped: { commits: 0, pullRequests: 0, issues: 0, releases: 0 },
+  omittedFuture: 0,
 } as const;
 const current = { ...legacy, groups: { SEC: legacy.repos }, catalog, coverage };
 
@@ -64,4 +66,41 @@ test('freshness includes twelve hours but rejects future or invalid generation',
   expect(snapshotAge(generatedAt, now + 1)).toBe('stale');
   expect(snapshotAge('2026-01-01T12:00:00.001Z', now)).toBe('future');
   expect(snapshotAge('2026-02-30T00:00:00Z', now)).toBe('invalid');
+});
+
+test('publication requires complete group membership and connection counts', () => {
+  for (const change of [
+    { groups: {}, catalog: { ...catalog, groupCounts: {} } },
+    { groups: { SEC: ['a/b', 'a/b'] }, catalog: { ...catalog, groupCounts: { SEC: 2 } } },
+    { coverage: { ...coverage, capped: undefined } },
+    { coverage: { ...coverage, omittedFuture: undefined } },
+  ])
+    expect(CurrentDatasetSchema.safeParse({ ...current, ...change }).success).toBeFalse();
+});
+
+test('publication rejects invalid event identities, dates and order', () => {
+  const event = {
+    repo: 'a/b',
+    type: 'commit',
+    id: 'a/b:commit:1',
+    timestamp: generatedAt,
+    actor: 'u',
+    title: 'x',
+    url: 'https://github.com/a/b/commit/1',
+    shortId: '1',
+  };
+  const second = { ...event, id: 'a/b:commit:2' };
+  expect(
+    CurrentDatasetSchema.safeParse({ ...current, events: [event, second] }).success,
+  ).toBeTrue();
+  for (const events of [
+    [{ ...event, id: 'wrong' }],
+    [{ ...event, id: 'a/b:commit:' }],
+    [{ ...event, timestamp: '2026-01-01T00:00:00.001Z' }],
+    [{ ...event, timestamp: '2025-01-01T00:00:00Z' }],
+    [second, event],
+    [event, event],
+    [{ ...event, timestamp: '2025-12-31T23:59:59Z' }, second],
+  ])
+    expect(CurrentDatasetSchema.safeParse({ ...current, events }).success).toBeFalse();
 });

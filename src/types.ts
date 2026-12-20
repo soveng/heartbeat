@@ -80,6 +80,7 @@ export const DatasetSchema = z
       if (!coverage) return !Object.keys(aliases).length; // Older snapshots cannot establish completeness.
       if (!catalog || !catalog.projectCount) return false;
       const names = new Set(repos);
+      const membership = Object.values(groups);
       const groupNames = [...Object.keys(groups), ...catalog.emptyGroups];
       return (
         coverage.successful === coverage.requested &&
@@ -92,14 +93,37 @@ export const DatasetSchema = z
         Object.keys(catalog.groupCounts).length === groupNames.length &&
         new Set(groupNames).size === groupNames.length &&
         groupNames.every((group) => catalog.groupCounts[group] === (groups[group]?.length ?? 0)) &&
-        Object.values(groups).every((members) => members.every((repo) => names.has(repo))) &&
+        new Set(membership.flat()).size === names.size &&
+        membership.every(
+          (members) =>
+            new Set(members).size === members.length && members.every((repo) => names.has(repo)),
+        ) &&
         events.every((event) => names.has(event.repo))
       );
     }, 'Inconsistent snapshot coverage'),
   );
 
-export const CurrentDatasetSchema = z.safeExtend(DatasetSchema, {
-  coverage: CoverageSchema,
-  catalog: CatalogCoverageSchema,
-});
+export const CurrentDatasetSchema = z
+  .safeExtend(DatasetSchema, {
+    coverage: z.required(CoverageSchema),
+    catalog: CatalogCoverageSchema,
+  })
+  .check(
+    z.refine(({ events, generatedAt, windowDays }) => {
+      const end = Date.parse(generatedAt);
+      const cutoff = end - windowDays * 86_400_000;
+      let previous = end;
+      let previousId = '';
+      for (const { repo, type, id, timestamp } of events) {
+        const prefix = repo + ':' + type + ':';
+        if (!id.startsWith(prefix) || id.length === prefix.length) return false;
+        const time = Date.parse(timestamp);
+        if (time < cutoff || time > previous || (time === previous && id <= previousId))
+          return false;
+        previous = time;
+        previousId = id;
+      }
+      return true;
+    }, 'Invalid event identity, window or order'),
+  );
 export type Dataset = z.infer<typeof DatasetSchema>;
