@@ -10,7 +10,7 @@ export const EVENT_TYPE_META: Record<EventType, EventTypeMeta> = {
   commit: {
     label: 'commit',
     sigil: '*',
-    colorClass: 'text-zinc-300',
+    colorClass: 'text-bone',
   },
   pr_opened: {
     label: 'PR opened',
@@ -25,7 +25,7 @@ export const EVENT_TYPE_META: Record<EventType, EventTypeMeta> = {
   pr_closed: {
     label: 'PR closed',
     sigil: 'x',
-    colorClass: 'text-zinc-400',
+    colorClass: 'text-muted',
   },
   issue_opened: {
     label: 'issue opened',

@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Distinguish quiet feeds from empty filter results and offer retry on failure.
 - Add keyboard navigation, split-day counts and title disclosure. Keep repo
   matches collapsed until opened, with selected repos always visible.
+- Apply Sovereign Engineering’s ink and bone palette, red focus rings and
+  outlined controls while keeping the compact monospace timeline.
 
 - Adapted Heartbeat for Sovereign Engineering projects and
   `heartbeat.sovereignengineering.io`.

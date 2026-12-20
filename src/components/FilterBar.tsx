@@ -6,9 +6,9 @@ import { RepoLabel } from './RepoLabel';
 
 const CHIP_BASE =
   'max-w-full px-1.5 py-1 sm:px-2 sm:py-0.5 text-xs rounded border transition-colors';
-const CHIP_IDLE = 'border-zinc-500 text-zinc-400 hover:text-zinc-200 hover:border-zinc-300';
-const CHIP_ACTIVE = 'border-zinc-400 bg-zinc-800 text-zinc-100';
-const ROW_LABEL = 'text-zinc-400 text-xs shrink-0 w-14';
+const CHIP_IDLE = 'border-rule text-muted hover:text-bone hover:border-bone';
+const CHIP_ACTIVE = 'border-muted bg-panel text-bone';
+const ROW_LABEL = 'text-muted text-xs shrink-0 w-14';
 const chipClass = (active = false) => `${CHIP_BASE} ${active ? CHIP_ACTIVE : CHIP_IDLE}`;
 
 type Props = {
@@ -58,7 +58,7 @@ function ClearButton({ label, onClick }: { label: string; onClick: () => void })
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="text-xs text-zinc-400 hover:text-zinc-200"
+      className="text-xs text-muted hover:text-bone"
     >
       clear
     </button>
@@ -175,7 +175,7 @@ export function FilterBar({
           spellCheck={false}
           autoCorrect="off"
           autoCapitalize="off"
-          className={`${chipClass(Boolean(repoQuery))} min-w-0 flex-1 max-w-48 placeholder:text-zinc-400`}
+          className={`${chipClass(Boolean(repoQuery))} min-w-0 flex-1 max-w-48 placeholder:text-muted`}
         />
         {repoQuery && (
           <ClearButton
@@ -208,7 +208,7 @@ export function FilterBar({
               {unselectedMatches.length > 0 ? (
                 unselectedMatches.map((repo) => repoChip(repo, false))
               ) : (
-                <span className="text-xs text-zinc-400">
+                <span className="text-xs text-muted">
                   {filteredRepos.length ? 'All matching repos selected.' : 'No matching repos.'}
                 </span>
               )}

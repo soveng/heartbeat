@@ -23,7 +23,7 @@ export function SnapshotInfo({
   const repoLabel = data.repos.length === 1 ? 'repository' : 'repositories';
 
   return (
-    <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-zinc-400">
+    <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-muted">
       <p>
         {freshness === 'stale' && <strong className="text-amber-300">Stale · </strong>}
         {freshness === 'future' && (

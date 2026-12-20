@@ -141,16 +141,16 @@ export function App() {
     <div className="min-h-full">
       <a
         href="#results"
-        className="sr-only focus:not-sr-only focus:absolute focus:z-30 focus:bg-zinc-900 focus:p-2"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-30 focus:bg-panel focus:p-2"
       >
         Skip to activity
       </a>
       <header
         ref={filterBarRef}
-        className="z-10 space-y-1.5 border-b border-zinc-700 bg-zinc-950 px-3 py-2 sm:sticky sm:space-y-2 sm:top-0 sm:max-h-[62vh] sm:overflow-y-auto"
+        className="z-10 space-y-1.5 border-b border-accent bg-ink px-3 py-2 sm:sticky sm:space-y-2 sm:top-0 sm:max-h-[62vh] sm:overflow-y-auto"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={resetAll}
@@ -160,13 +160,13 @@ export function App() {
             >
               <img src={markUrl} alt="" className="h-7 w-7 filter-[brightness(0)_invert(1)]" />
             </button>
-            <h1 className="text-base font-medium text-zinc-100">heartbeat</h1>
+            <h1 className="text-base font-medium text-bone">heartbeat</h1>
           </div>
           <a
             href="https://sovereignengineering.io"
             target="_blank"
             rel="noreferrer noopener"
-            className="text-right text-xs text-zinc-400 hover:text-zinc-200"
+            className="text-right text-xs text-muted hover:text-bone"
           >
             Sovereign Engineering
           </a>
@@ -196,7 +196,7 @@ export function App() {
       </header>
       <main id="results" ref={resultsRef} tabIndex={-1}>
         {snapshot.status === 'loading' && (
-          <p role="status" className="p-6 text-zinc-400">
+          <p role="status" className="p-6 text-muted">
             Loading activity…
           </p>
         )}
@@ -207,17 +207,13 @@ export function App() {
                 ? 'Activity data is unreadable.'
                 : 'Could not load activity.'}
             </p>
-            <button
-              type="button"
-              onClick={retrySnapshot}
-              className="rounded border border-zinc-400 px-2 py-1"
-            >
+            <button type="button" onClick={retrySnapshot} className="border border-muted px-2 py-1">
               Retry
             </button>
           </div>
         )}
         {snapshot.status === 'quiet' && (
-          <p role="status" className="px-3 py-8 text-zinc-400">
+          <p role="status" className="px-3 py-8 text-muted">
             No activity in this snapshot’s {snapshot.data.windowDays}-day window.
           </p>
         )}
@@ -235,7 +231,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={clearResults}
-                  className="rounded border border-zinc-400 px-2 py-1"
+                  className="border border-muted px-2 py-1"
                 >
                   Clear all filters
                 </button>
@@ -244,7 +240,7 @@ export function App() {
           </>
         )}
       </main>
-      <footer className="space-y-1 border-t border-zinc-700 px-3 py-4 text-xs text-zinc-400">
+      <footer className="space-y-1 border-t border-rule px-3 py-4 text-xs text-muted">
         {data && (
           <>
             <p>
@@ -260,7 +256,7 @@ export function App() {
             href="https://github.com/soveng/heartbeat"
             target="_blank"
             rel="noreferrer noopener"
-            className="text-zinc-300 hover:text-zinc-100"
+            className="text-bone hover:text-bone"
           >
             create a PR
           </a>

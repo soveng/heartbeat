@@ -51,17 +51,17 @@ function TimelineImpl({
 
   return (
     <div ref={list}>
-      <p role="status" className="px-3 py-1 text-xs text-zinc-400">
+      <p role="status" className="px-3 py-1 text-xs text-muted">
         {countLabel}
       </p>
       {groups.map(({ date, events: dayEvents, shown: shownToday, total }) => (
         <section key={date}>
           <h2
             aria-label={`${date}, ${shownToday === total ? total : `${shownToday} of ${total}`} events`}
-            className="sticky top-0 z-1 border-b border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-300 sm:top-(--filter-bar-h)"
+            className="sticky top-0 z-1 border-b border-rule bg-ink px-2 py-1 text-xs text-bone sm:top-(--filter-bar-h)"
           >
             {`---- ${date} ----`}
-            <span className="ml-2 text-zinc-400">
+            <span className="ml-2 text-muted">
               {shownToday === total ? total : `${shownToday}/${total}`}
             </span>
           </h2>
@@ -79,7 +79,7 @@ function TimelineImpl({
         </section>
       ))}
       {hiddenCount > 0 && (
-        <div className="px-3 py-4 text-xs text-zinc-400">
+        <div className="px-3 py-4 text-xs text-muted">
           <button
             type="button"
             onClick={(e) => {
@@ -98,7 +98,7 @@ function TimelineImpl({
                 };
               });
             }}
-            className="border border-zinc-500 px-2 py-1 hover:border-zinc-300 hover:text-zinc-100 transition-colors"
+            className="border border-rule px-2 py-1 hover:border-bone hover:text-bone transition-colors"
           >
             Show {Math.min(VISIBLE_EVENT_STEP, hiddenCount).toLocaleString()} more
           </button>

@@ -50,11 +50,11 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
   const hasActor = Boolean(event.actor.trim());
 
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 px-2 py-1 text-sm leading-6 hover:bg-zinc-900/60 sm:py-0.5">
+    <div className="flex flex-wrap items-baseline gap-x-3 px-2 py-1 text-sm leading-6 hover:bg-panel sm:py-0.5">
       <time
         dateTime={event.timestamp}
         aria-label={`${time} UTC`}
-        className="shrink-0 text-zinc-400 tabular-nums"
+        className="shrink-0 text-muted tabular-nums"
       >
         {time}
       </time>
@@ -79,7 +79,7 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
         value={event.repo}
         label={`Filter by repository ${event.repo}`}
         onSelect={onSelectRepo}
-        className="max-w-[40vw] min-w-0 text-zinc-300 hover:text-zinc-100 sm:max-w-[14rem]"
+        className="max-w-[40vw] min-w-0 text-bone hover:text-bone sm:max-w-[14rem]"
       >
         <RepoLabel repo={event.repo} duplicateNames={duplicateRepoNames} />
       </FilterButton>
@@ -93,19 +93,19 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
           {event.actor}
         </FilterButton>
       ) : (
-        <span className="text-zinc-400">unknown</span>
+        <span className="text-muted">unknown</span>
       )}
       <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-0 sm:pl-0">
         <a
           href={event.url}
           target="_blank"
           rel="noreferrer noopener"
-          className={`min-w-0 flex-1 text-zinc-200 ${canExpandTitle && !titleExpanded ? 'truncate' : 'wrap-anywhere'}`}
+          className={`min-w-0 flex-1 text-bone ${canExpandTitle && !titleExpanded ? 'truncate' : 'wrap-anywhere'}`}
           title={title}
           aria-label={`${meta.label}: ${title}`}
           data-event-title=""
         >
-          <span className="mr-1 text-zinc-400 sm:hidden" aria-hidden="true">
+          <span className="mr-1 text-muted sm:hidden" aria-hidden="true">
             └─
           </span>
           {title}
@@ -117,7 +117,7 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
             aria-label={titleExpanded ? 'Collapse event title' : 'Show full event title'}
             title={titleExpanded ? 'Collapse title' : 'Show full title'}
             onClick={() => setTitleExpanded(!titleExpanded)}
-            className="min-w-6 shrink-0 text-zinc-400 hover:text-zinc-200"
+            className="min-w-6 shrink-0 text-muted hover:text-bone"
           >
             {titleExpanded ? '−' : '…'}
           </button>
