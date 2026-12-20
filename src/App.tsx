@@ -6,6 +6,7 @@ import { useUrlFilters } from './lib/useUrlFilters';
 import {
   filterEvents,
   findDuplicateRepoNames,
+  indexRepoNames,
   matchRepoNames,
   reposInGroups,
   resolveRepoSelection,
@@ -69,14 +70,17 @@ export function App() {
     () => (data ? reposInGroups(data.groups, filters.groups) : null),
     [data, filters.groups],
   );
-  const aliases = data?.aliases;
+  const repoNamesIndex = useMemo(
+    () => indexRepoNames(repoNames, data?.aliases, data?.canonicalNames),
+    [repoNames, data],
+  );
   const repoSelection = useMemo(
-    () => resolveRepoSelection(filters.repos, aliases),
-    [filters.repos, aliases],
+    () => resolveRepoSelection(filters.repos, repoNamesIndex),
+    [filters.repos, repoNamesIndex],
   );
   const matchingRepos = useMemo(
-    () => matchRepoNames(repoNames, groupRepos, query, aliases),
-    [repoNames, groupRepos, query, aliases],
+    () => matchRepoNames(repoNamesIndex, groupRepos, query),
+    [repoNamesIndex, groupRepos, query],
   );
   const repoChips = useMemo(
     () => data?.repos.filter((repo) => !matchingRepos || matchingRepos.has(repo)) ?? [],
@@ -111,7 +115,7 @@ export function App() {
     [update],
   );
   const onToggleRepo = (repo: string) => {
-    update({ repos: toggleRepoSelection(filters.repos, repo, aliases) });
+    update({ repos: toggleRepoSelection(filters.repos, repo, repoNamesIndex) });
   };
 
   const fmt = (n: number) => n.toLocaleString();

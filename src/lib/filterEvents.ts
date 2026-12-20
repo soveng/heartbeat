@@ -20,46 +20,60 @@ export function reposInGroups(
   return repos;
 }
 
-function resolveRepoAlias(repo: string, aliases: Record<string, string> | undefined): string {
-  return aliases && Object.hasOwn(aliases, repo) ? aliases[repo] : repo;
+export function indexRepoNames(
+  repos: Iterable<string>,
+  aliases?: Record<string, string>,
+  canonicalNames?: Record<string, string>,
+): ReadonlyMap<string, string> {
+  const spellings = new Map([
+    ...Object.entries(canonicalNames ?? {}),
+    ...Object.entries(aliases ?? {}),
+  ]);
+  for (const repo of repos) spellings.set(repo, repo);
+
+  const names = new Map<string, string>();
+  for (const [name, repo] of spellings) names.set(name.toLowerCase(), repo);
+  for (const [name, repo] of spellings) names.set(name, repo);
+  return names;
+}
+
+function resolveRepoName(repo: string, names: ReadonlyMap<string, string>): string {
+  return names.get(repo) ?? names.get(repo.toLowerCase()) ?? repo;
 }
 
 export function resolveRepoSelection(
   selected: ReadonlySet<string> | null,
-  aliases: Record<string, string> | undefined,
+  names: ReadonlyMap<string, string>,
 ): ReadonlySet<string> | null {
-  if (!selected || !aliases) return selected;
-  return new Set([...selected].map((repo) => resolveRepoAlias(repo, aliases)));
+  if (!selected) return null;
+  return new Set([...selected].map((repo) => resolveRepoName(repo, names)));
 }
 
 export function toggleRepoSelection(
   selected: ReadonlySet<string> | null,
   repo: string,
-  aliases: Record<string, string> | undefined,
+  names: ReadonlyMap<string, string>,
 ): Set<string> | null {
   const next = new Set(
-    [...(selected ?? [])].filter((value) => resolveRepoAlias(value, aliases) !== repo),
+    [...(selected ?? [])].filter((value) => resolveRepoName(value, names) !== repo),
   );
   if (next.size === (selected?.size ?? 0)) next.add(repo);
   return next.size ? next : null;
 }
 
 export function matchRepoNames(
-  repos: Iterable<string>,
+  names: ReadonlyMap<string, string>,
   groupRepos: ReadonlySet<string> | null,
   query: string,
-  aliases: Record<string, string> | undefined,
 ): ReadonlySet<string> | null {
   if (!query) return groupRepos;
 
   const matches = new Set<string>();
-  const addMatch = (name: string, repo: string) => {
+  for (const [name, repo] of names) {
     if ((!groupRepos || groupRepos.has(repo)) && name.toLowerCase().includes(query)) {
       matches.add(repo);
     }
-  };
-  for (const repo of repos) addMatch(repo, repo);
-  for (const [alias, repo] of Object.entries(aliases ?? {})) addMatch(alias, repo);
+  }
   return matches;
 }
 
