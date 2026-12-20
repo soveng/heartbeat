@@ -31,7 +31,9 @@ describe('FilterBar', () => {
     );
 
     expect(html).toContain('group:');
+    expect(html).toContain('role="search" aria-label="Repositories"');
     expect(html).toContain('for="repo-search"');
+    expect(html).toContain('>Search repos</label>');
     expect(html).toContain('aria-label="Clear search"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('show 1 matching repo');
