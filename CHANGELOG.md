@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matches collapsed until opened, with selected repos always visible.
 - Apply Sovereign Engineering’s ink and bone palette, red focus rings and
   outlined controls while keeping the compact monospace timeline.
+- Link the project archive, catalog editor and source. Describe the snapshot
+  in page metadata and link to the JSON when JavaScript is off.
 
 - Adapted Heartbeat for Sovereign Engineering projects and
   `heartbeat.sovereignengineering.io`.

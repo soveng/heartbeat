@@ -20,6 +20,9 @@ repos stay visible when the list closes. Use the event title disclosure to
 read a long title. Split days show the number displayed over the matching
 total. The timeline starts at 500 rows and adds up to 500 at a time.
 
+The footer links to the project archive, catalog edits and Heartbeat source.
+With JavaScript disabled, the page links to the static activity snapshot.
+
 ## Develop
 
 Use Bun 1.3.3 (pinned) and Node 26.15.0 (tested). Start in a clean checkout.

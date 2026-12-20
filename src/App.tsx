@@ -163,7 +163,7 @@ export function App() {
             <h1 className="text-base font-medium text-bone">heartbeat</h1>
           </div>
           <a
-            href="https://sovereignengineering.io"
+            href="https://soveng.com/"
             target="_blank"
             rel="noreferrer noopener"
             className="text-right text-xs text-muted hover:text-bone"
@@ -250,17 +250,20 @@ export function App() {
             {catalogStatus && <p>catalog {catalogStatus}</p>}
           </>
         )}
-        <p>
-          repo missing?{' '}
-          <a
-            href="https://github.com/soveng/heartbeat"
-            target="_blank"
-            rel="noreferrer noopener"
-            className="text-bone hover:text-bone"
-          >
-            create a PR
+        <nav aria-label="Project links" className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
+          <a href="https://soveng.com/projects/" className="text-bone">
+            Project archive
           </a>
-        </p>
+          <a
+            href="https://github.com/soveng/website/edit/master/content/projects.json"
+            className="text-bone"
+          >
+            Edit project catalog
+          </a>
+          <a href="https://github.com/soveng/heartbeat" className="text-bone">
+            Heartbeat source
+          </a>
+        </nav>
       </footer>
     </div>
   );
