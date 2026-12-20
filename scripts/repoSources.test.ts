@@ -1,4 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import {
   DEFAULT_PROJECTS_JSON_URL,
   buildRepoGroupsFromProjects,
@@ -96,20 +98,96 @@ describe('buildRepoGroupsFromProjects', () => {
   });
 });
 
-describe('loadShowcaseProjects', () => {
-  test('uses the GitHub website catalog by default', async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (url: string | URL | Request) => {
-      expect(String(url)).toBe(DEFAULT_PROJECTS_JSON_URL);
-      return new Response(JSON.stringify([{ name: 'Remote project', cohort: 'SEC-01' }]));
-    }) as typeof fetch;
+test('resolves repeated owners once and preserves empty cohorts', async () => {
+  const owners: string[] = [];
+  const config = await buildRepoGroupsFromProjects(
+    [
+      { name: 'site', cohort: 'SEC-00', link: 'https://example.com' },
+      { name: 'A', cohort: 'SEC-08', links: [{ link: 'https://github.com/USER' }] },
+      { name: 'B', cohort: 'SEC-02', extraLinks: [{ link: 'https://github.com/orgs/user' }] },
+    ],
+    async (owner) => {
+      owners.push(owner);
+      return ['User/project'];
+    },
+  );
+  expect(owners).toEqual(['USER']);
+  expect(config.ownerCount).toBe(1);
+  expect(config.emptyGroups).toEqual(['SEC-00']);
+  expect(config.groups).toEqual({ 'SEC-08': ['User/project'], 'SEC-02': ['User/project'] });
+});
 
+test('blocks empty and unresolved catalogs before adding soveng', async () => {
+  for (const projects of [
+    [],
+    [{ name: 'site', link: 'https://example.com' }],
+    [{ name: 'invalid', link: 'https://github.com/a/%zz' }],
+    [{ name: 'unknown', link: 'https://github.com/a' }],
+  ]) {
+    const owners: string[] = [];
+    await expect(
+      buildRepoGroupsFromProjects(
+        projects,
+        async (owner) => {
+          owners.push(owner);
+          return owner === 'soveng' ? ['soveng/heartbeat'] : [];
+        },
+        { additionalOwners: ['soveng'] },
+      ),
+    ).rejects.toThrow();
+    expect(owners).not.toContain('soveng');
+  }
+});
+
+describe('loadShowcaseProjects', () => {
+  const originalSource = process.env.SOVENG_PROJECTS_JSON;
+  afterEach(() => {
+    if (originalSource === undefined) delete process.env.SOVENG_PROJECTS_JSON;
+    else process.env.SOVENG_PROJECTS_JSON = originalSource;
+  });
+
+  test('uses the GitHub website catalog by default', async () => {
+    delete process.env.SOVENG_PROJECTS_JSON;
+    const expected =
+      'https://raw.githubusercontent.com/soveng/website/master/content/projects.json';
+    const projects = [{ name: 'Remote project', cohort: 'SEC-08' }];
+    const request = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(projects));
     try {
-      const loaded = await loadShowcaseProjects();
-      expect(loaded.source).toBe(DEFAULT_PROJECTS_JSON_URL);
-      expect(loaded.projects).toEqual([{ name: 'Remote project', cohort: 'SEC-01' }]);
+      expect(await loadShowcaseProjects()).toEqual({ source: expected, projects });
+      expect(DEFAULT_PROJECTS_JSON_URL).toBe(expected);
+      expect(request.mock.calls[0][0]).toBe(expected);
+      expect(request.mock.calls[0][1]?.headers).toBeUndefined();
     } finally {
-      globalThis.fetch = originalFetch;
+      request.mockRestore();
+    }
+  });
+
+  test('prefers explicit file over environment URL and redacts both', async () => {
+    const directory = await mkdtemp(tmpdir() + '/catalog-');
+    const path = directory + '/private-path.json';
+    process.env.SOVENG_PROJECTS_JSON = 'https://example.com/data?token=fake';
+    const request = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([{ name: 'env' }]));
+    try {
+      await writeFile(path, JSON.stringify([{ name: 'file' }]));
+      expect(await loadShowcaseProjects(path)).toEqual({
+        source: 'local',
+        projects: [{ name: 'file' }],
+      });
+      expect(request).not.toHaveBeenCalled();
+      expect(await loadShowcaseProjects()).toEqual({
+        source: 'remote',
+        projects: [{ name: 'env' }],
+      });
+      expect(request.mock.calls[0][0]).toBe(process.env.SOVENG_PROJECTS_JSON);
+      for (const malformed of ['[', '[]', '[{}]']) {
+        await writeFile(path, malformed);
+        await expect(loadShowcaseProjects(path)).rejects.toThrow(
+          /^Cannot read or parse local catalog$/,
+        );
+      }
+    } finally {
+      request.mockRestore();
+      await rm(directory, { recursive: true });
     }
   });
 });

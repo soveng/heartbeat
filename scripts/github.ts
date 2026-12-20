@@ -1,3 +1,4 @@
+import { RefreshError } from './refreshError';
 import { z } from 'zod';
 import { graphql } from '@octokit/graphql';
 import type { CommitNode, GitHubRepoActivity, IssueNode, PrNode, ReleaseNode } from './events';
@@ -33,9 +34,9 @@ async function fetchOwnerReposFromEndpoint(
   for (let page = 1; ; page += 1) {
     const url = `${apiBase}/${endpoint}/${encodeURIComponent(owner)}/repos?per_page=100&page=${page}`;
     const res = await fetch(url, { headers: githubHeaders(token) });
-    if (res.status === 404) return null;
+    if (res.status === 404 && page === 1) return null;
     if (!res.ok) {
-      throw new Error(`GitHub repo list failed for ${owner}: ${res.status} ${res.statusText}`);
+      throw new RefreshError(`Owner page ${page} HTTP ${res.status}`);
     }
 
     const batch = GithubRepoListSchema.parse(await res.json());
@@ -54,8 +55,8 @@ export async function listPublicOwnerRepos(
   const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
   const apiBase = options.apiBase ?? 'https://api.github.com';
   const orgRepos = await fetchOwnerReposFromEndpoint(apiBase, 'orgs', owner, token);
-  const repos =
-    orgRepos ?? (await fetchOwnerReposFromEndpoint(apiBase, 'users', owner, token)) ?? [];
+  const repos = orgRepos ?? (await fetchOwnerReposFromEndpoint(apiBase, 'users', owner, token));
+  if (!repos) throw new RefreshError('Required GitHub owner not found');
   return [...new Set(repos)].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 

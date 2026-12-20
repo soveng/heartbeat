@@ -17,6 +17,7 @@ const config: RepoGroupConfig = {
   emptyGroups: ['SEC-00'],
   skipped: [],
   source: 'test',
+  ownerCount: 0,
   projectCount: 3,
 };
 

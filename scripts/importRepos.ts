@@ -1,6 +1,10 @@
 import { loadRepoConfig } from './repoSources';
+import { failureReason } from './refreshError';
 
-const config = await loadRepoConfig();
+const config = await loadRepoConfig().catch((error) => {
+  console.error(failureReason(error));
+  process.exit(1);
+});
 
 console.log(`Loaded ${config.projectCount} project(s) from ${config.source}`);
 console.log(
