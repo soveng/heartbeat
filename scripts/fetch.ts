@@ -64,7 +64,9 @@ export async function buildDatasetFromConfig(
   options: FetchDatasetOptions,
 ) {
   const { generatedAt, signal } = options;
-  const cutoff = generatedAt.getTime() - WINDOW_DAYS * 86_400_000;
+  const end = generatedAt.toISOString();
+  const cutoff = new Date(generatedAt.getTime() - WINDOW_DAYS * 86_400_000).toISOString();
+  let omittedFuture = 0;
   const events: Event[] = [];
   const health: FetchHealth = {
     requested: config.repos.length,
@@ -90,10 +92,11 @@ export async function buildDatasetFromConfig(
         reason = 'Repository not found or inaccessible';
         continue;
       }
-      const recent = repoActivityToEvents(activity).filter(
-        (e) => Date.parse(e.timestamp) >= cutoff,
-      );
-      events.push(...recent);
+      // All three timestamps use UTC with millisecond precision.
+      for (const event of repoActivityToEvents(activity)) {
+        if (event.timestamp > end) omittedFuture++;
+        else if (event.timestamp >= cutoff) events.push(event);
+      }
       health.successful++;
     } catch (error) {
       health.failed++;
@@ -104,14 +107,17 @@ export async function buildDatasetFromConfig(
   if (!health.requested || health.successful !== health.requested)
     throw new UnhealthyFetchError(health, reason);
 
-  events.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  events.sort((a, b) => {
+    if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? 1 : -1;
+    return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+  });
   return CurrentDatasetSchema.parse({
-    generatedAt: generatedAt.toISOString(),
+    generatedAt: end,
     windowDays: WINDOW_DAYS,
     repos: config.repos,
     groups: config.groups,
     catalog: catalogCoverage(config),
-    coverage: { ...health, sampled: true },
+    coverage: { ...health, sampled: true, omittedFuture },
     events,
   });
 }

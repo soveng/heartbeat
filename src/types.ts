@@ -56,6 +56,7 @@ const CoverageSchema = z.object({
   ownersRequested: count,
   ownersResolved: count,
   sampled: z.literal(true),
+  omittedFuture: count.optional(),
 });
 
 export const DatasetSchema = z

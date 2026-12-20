@@ -67,7 +67,7 @@ function makeEvent(e: EventInput): Event {
     id: `${e.repo}:${e.type}:${e.nativeId}`,
     repo: e.repo,
     type: e.type,
-    timestamp: e.timestamp,
+    timestamp: new Date(e.timestamp).toISOString(),
     actor: e.actor,
     title: e.title,
     url: e.url,
@@ -113,6 +113,7 @@ function prToEvents(repo: string, n: PrNode): Event[] {
       }),
     );
   } else if (n.closedAt) {
+    // GitHub returns the item author for closed PRs and issues.
     events.push(
       makeEvent({ ...common, type: 'pr_closed', timestamp: n.closedAt, actor: login(n.author) }),
     );

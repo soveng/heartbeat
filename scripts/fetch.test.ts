@@ -92,6 +92,40 @@ describe('buildDatasetFromConfig', () => {
       }
   });
 
+  test('includes exact window boundaries and excludes outside timestamps', async () => {
+    const dataset = await buildDatasetFromConfig(config, {
+      generatedAt,
+      fetchActivity: async (repo) => {
+        const response = active(repo);
+        const commit = response.commits[0];
+        response.commits =
+          repo === 'owner/b'
+            ? []
+            : [
+                ['old', '2026-02-08T23:59:59.999Z'],
+                ['lower', '2026-02-09T00:00:00Z'],
+                ['upper', '2026-05-10T00:00:00Z'],
+                ['future', '2026-05-10T00:00:00.001Z'],
+                ['b', '2026-05-09T00:00:00Z'],
+                ['a', '2026-05-09T01:00:00+01:00'],
+                ['fractional', '2026-05-09T00:00:00.123Z'],
+              ].map(([oid, committedDate]) => ({ ...commit, oid, committedDate }));
+        return response;
+      },
+    });
+    expect(dataset.events.map((e) => e.id)).toEqual(
+      ['upper', 'fractional', 'a', 'b', 'lower'].map((oid) => 'owner/a:commit:' + oid),
+    );
+    expect(dataset.events[2].timestamp).toBe('2026-05-09T00:00:00.000Z');
+    expect(dataset.coverage.omittedFuture).toBe(1);
+    await expect(
+      buildDatasetFromConfig(config, {
+        generatedAt,
+        fetchActivity: async (repo) => activity(repo, 'bad date'),
+      }),
+    ).rejects.toMatchObject({ health: { failed: 2, successful: 0 } });
+  });
+
   test('rejects zero requests and counts conversion failure exactly once', async () => {
     await expect(
       buildDatasetFromConfig(
