@@ -5,6 +5,21 @@
 [Local re-audit follow-up](#local-re-audit-follow-up--2026-12-21) records the
 latest checks. Findings below describe the original audit.
 
+## Static activity explorer follow-up
+
+The build produces a combined GitHub and public GitLab.com snapshot at
+`data/events-v2.json` and a GitHub-only compatibility snapshot at
+`data/events.json`. Both use the same generation time. The browser uses the
+combined feed for the UTC activity grid, actor-label counts, timeline and
+filtered JSON export. Sampling still limits observed activity. Legacy
+coverage and part-day observations remain visible in the explorer.
+
+Preflight found 210 targets, including 209 GitHub repos and Hashpool on
+GitLab.com. GitLab stopped the live refresh with HTTP 429 and
+`Retry-After: 3600`. No mixed feed was generated. Production still served
+the GitHub-only v1 snapshot with 209 repos at preflight. Browser, performance
+and production verification remain pending.
+
 ## Release prep · 2026-12-21
 
 Production still serves the July 31 snapshot. In a fresh live run, collection

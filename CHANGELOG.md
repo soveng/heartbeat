@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Explore up to 90 days of observed activity by UTC day and provider-labelled
+  actor. Share a day selection with the existing timeline filters.
+- Export all matching timeline rows as versioned JSON with snapshot coverage
+  and match counts.
+- Collect public GitLab.com projects, including Hashpool, in the static
+  `data/events-v2.json` feed alongside GitHub. Keep a GitHub-only
+  `data/events.json` compatibility feed with the same generation time.
+
 ### Changed
 
 - Update Heartbeat coverage for SEC-06, SEC-07, and SEC-08 after the
@@ -14,9 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   209 unique GitHub repositories, up from 188.
   [Project catalog revision](https://github.com/soveng/website/commit/d2748cbcc88c36870da75c8944179385be39836a)
 - Reuse timeline results when repo search edits match the same repos.
-- Document GitHub-only coverage. Hashpool remains in the project catalog.
-  Its [GitLab activity](https://gitlab.com/vnprc/hashpool) is outside the feed's
-  coverage.
+- Document the earlier GitHub-only release, which kept Hashpool in the project
+  catalog and linked to its GitLab activity.
 
 ### Fixed
 
