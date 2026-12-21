@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { UnhealthyFetchError, writeSnapshot, buildDatasetFromConfig, getToken } from './fetch';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { CurrentDatasetSchema } from '../src/types';
 import { RefreshError, StopRefresh } from './refreshError';
 import type { FetchedActivity } from './events';
 import type { RepoGroupConfig } from './repoSources';
@@ -266,6 +267,13 @@ test('merges transferred names across groups without changing historical IDs', a
     'pablof7z/tenex:commit:abc',
   ]);
   expect(dataset.events[0].url).toContain('ContextVM/sdk');
+  expect(CurrentDatasetSchema.safeParse(dataset).success).toBe(true);
+  expect(
+    CurrentDatasetSchema.safeParse({
+      ...dataset,
+      aliases: { ...dataset.aliases, [tenex.toUpperCase()]: first },
+    }).success,
+  ).toBe(false);
 });
 
 test('records a current name for a lone historical request, even when quiet', async () => {

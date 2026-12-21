@@ -138,11 +138,14 @@ export const DatasetSchema = z
       const names = new Set(repos);
       if (!repos.every(validRepo)) return false;
       const repoByName = new Map(repos.map((repo) => [repo.toLowerCase(), repo]));
+      if (repoByName.size !== repos.length) return false;
       for (const [alias, repo] of Object.entries(aliases)) {
+        const mapped = repoByName.get(alias.toLowerCase());
         if (
           !validRepo(alias) ||
           !names.has(repo) ||
           names.has(alias) ||
+          (mapped !== undefined && mapped !== repo) ||
           alias.startsWith(GITLAB_REPO_PREFIX) !== repo.startsWith(GITLAB_REPO_PREFIX)
         )
           return false;
