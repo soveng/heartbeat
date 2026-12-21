@@ -1,6 +1,10 @@
 import { loadRepoConfig } from './repoSources';
+import { failureReason } from './refreshError';
 
-const config = await loadRepoConfig();
+const config = await loadRepoConfig().catch((error) => {
+  console.error(failureReason(error));
+  process.exit(1);
+});
 
 console.log(`Loaded ${config.projectCount} project(s) from ${config.source}`);
 console.log(
@@ -9,6 +13,6 @@ console.log(
 for (const [group, repos] of Object.entries(config.groups)) {
   console.log(`  ${group}: ${repos.length} repo(s)`);
 }
-if (config.skipped.length > 0) {
-  console.log(`Skipped ${config.skipped.length} non-repo link(s)`);
+if (config.skippedLinkCount > 0) {
+  console.log(`Skipped ${config.skippedLinkCount} non-repo link(s)`);
 }

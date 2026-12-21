@@ -1,23 +1,22 @@
-import { useDeferredValue, useMemo, useState } from 'react';
-import { EVENT_TYPES, type EventType } from '../types';
+import { useMemo, useRef, type ReactNode } from 'react';
+import { EVENT_TYPES } from '../types';
 import { EVENT_TYPE_META } from '../eventTypes';
-import type { FilterControl } from '../lib/useUrlSet';
+import type { FilterControl } from '../lib/useUrlFilters';
 import { RepoLabel } from './RepoLabel';
 
-const CHIP_BASE = 'px-2 py-1 sm:py-0.5 text-xs rounded border transition';
-const CHIP_IDLE = 'border-zinc-800 bg-transparent text-zinc-500';
-const CHIP_HOVER = 'hover:text-zinc-300 hover:border-zinc-700';
-const CHIP_ACTIVE = 'border-zinc-500 bg-zinc-800 text-zinc-100';
-const CHIP_FOCUS_ACTIVE = 'focus:border-zinc-500 focus:bg-zinc-800 focus:text-zinc-100';
-const ROW_LABEL = 'text-zinc-600 text-xs shrink-0 w-14';
-
-const chipClass = (active: boolean) =>
-  active ? `${CHIP_BASE} ${CHIP_ACTIVE}` : `${CHIP_BASE} ${CHIP_IDLE} ${CHIP_HOVER}`;
+const CHIP_BASE =
+  'max-w-full px-1.5 py-1 sm:px-2 sm:py-0.5 text-xs rounded border transition-colors';
+const CHIP_IDLE = 'border-rule text-muted hover:text-bone hover:border-bone';
+const CHIP_ACTIVE = 'border-muted bg-panel text-bone';
+const ROW_LABEL = 'text-muted text-xs shrink-0 w-14';
+const chipClass = (active = false) => `${CHIP_BASE} ${active ? CHIP_ACTIVE : CHIP_IDLE}`;
 
 type Props = {
-  repos: string[];
   groups: Record<string, string[]>;
-
+  filteredRepos: string[];
+  duplicateRepoNames: ReadonlySet<string>;
+  reposExpanded: boolean;
+  setReposExpanded: (expanded: boolean) => void;
   groupFilter: FilterControl;
   repoFilter: FilterControl;
   typeFilter: FilterControl;
@@ -26,32 +25,40 @@ type Props = {
   setRepoQuery: (next: string) => void;
 };
 
-const clearIfActive = (f: FilterControl) => (f.selected != null ? f.clear : undefined);
-
 function Chip({
   active,
   onClick,
   children,
+  label,
   title,
 }: {
   active: boolean;
   onClick: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
+  label?: string;
   title?: string;
 }) {
   return (
-    <button type="button" onClick={onClick} title={title} className={chipClass(active)}>
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-label={label}
+      onClick={onClick}
+      title={title}
+      className={`${chipClass(active)} wrap-anywhere`}
+    >
       {children}
     </button>
   );
 }
 
-function ClearButton({ onClick }: { onClick: () => void }) {
+function ClearButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={onClick}
-      className="text-xs text-zinc-500 hover:text-zinc-300 ml-1"
+      className="text-xs text-muted hover:text-bone"
     >
       clear
     </button>
@@ -60,27 +67,38 @@ function ClearButton({ onClick }: { onClick: () => void }) {
 
 function ChipRow({
   label,
+  clearLabel,
   onClear,
-  className,
+  compactLabel,
   children,
 }: {
   label: string;
+  clearLabel: string;
   onClear?: () => void;
-  className?: string;
-  children: React.ReactNode;
+  compactLabel?: boolean;
+  children: ReactNode;
 }) {
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 ${className ?? ''}`}>
-      <span className={ROW_LABEL}>{label}</span>
+    <div
+      role="group"
+      aria-label={label.slice(0, -1)}
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      <span aria-hidden="true" className={`${ROW_LABEL} ${compactLabel ? 'hidden sm:inline' : ''}`}>
+        {label}
+      </span>
       {children}
-      {onClear && <ClearButton onClick={onClear} />}
+      {onClear && <ClearButton label={clearLabel} onClick={onClear} />}
     </div>
   );
 }
 
 export function FilterBar({
-  repos,
   groups,
+  filteredRepos,
+  duplicateRepoNames,
+  reposExpanded,
+  setReposExpanded,
   groupFilter,
   repoFilter,
   typeFilter,
@@ -88,109 +106,52 @@ export function FilterBar({
   repoQuery,
   setRepoQuery,
 }: Props) {
-  const selectedActors = actorFilter.selected;
-  const [reposExpanded, setReposExpanded] = useState(false);
-  // The deferred query lets the input update at urgent priority while
-  // the (heavier) filtered chip list and downstream effects re-render
-  // at low priority. Keeps typing snappy on big repo lists.
-  const deferredQuery = useDeferredValue(repoQuery);
-
+  const search = useRef<HTMLInputElement>(null);
+  const disclosure = useRef<HTMLButtonElement>(null);
   const groupNames = useMemo(() => Object.keys(groups).sort(), [groups]);
-  const has = (s: Set<string> | null, v: string) => s != null && s.has(v);
-
-  const filteredRepos = useMemo(() => {
-    let list = repos;
-    const sel = groupFilter.selected;
-    if (sel && sel.size > 0) {
-      const allowed = new Set<string>();
-      for (const group of sel) for (const repo of groups[group] ?? []) allowed.add(repo);
-      list = list.filter((r) => allowed.has(r));
-    }
-    const q = deferredQuery.trim().toLowerCase();
-    if (q) list = list.filter((r) => r.toLowerCase().includes(q));
-    return list;
-  }, [repos, groups, groupFilter.selected, deferredQuery]);
-
-  const showRepoChips = reposExpanded || repoQuery.length > 0;
-
-  const renderRepoChips = (list: string[]) => {
-    if (list.length === 0) {
-      return <span className="text-xs text-zinc-600">no matching repos</span>;
-    }
-    return list.map((r) => (
-      <Chip
-        key={r}
-        active={has(repoFilter.selected, r)}
-        onClick={() => repoFilter.toggle(r)}
-        title={r}
-      >
-        <RepoLabel repo={r} />
-      </Chip>
-    ));
+  const selectedActors = actorFilter.selected;
+  const selectedRepos = repoFilter.selected;
+  const unselectedMatches = useMemo(
+    () => filteredRepos.filter((repo) => !selectedRepos?.has(repo)),
+    [filteredRepos, selectedRepos],
+  );
+  const matchLabel = `${filteredRepos.length.toLocaleString()} ${repoQuery ? 'matching ' : ''}${filteredRepos.length === 1 ? 'repo' : 'repos'}`;
+  const clearIfActive = (control: FilterControl) => {
+    if (!control.selected) return undefined;
+    return () => {
+      search.current?.focus();
+      control.clear();
+    };
   };
 
-  const repoClearIfActive = clearIfActive(repoFilter);
-  const selectedRepoCount = repoFilter.selected?.size ?? 0;
-  const repoToggleLabel =
-    selectedRepoCount > 0 ? `${selectedRepoCount} selected` : `show all ${filteredRepos.length}`;
-
-  const filterRowContent = (
-    <>
-      <span className={ROW_LABEL}>filter:</span>
-      <input
-        type="text"
-        value={repoQuery}
-        onChange={(e) => setRepoQuery(e.target.value)}
-        placeholder="repo name"
-        spellCheck={false}
-        autoCorrect="off"
-        autoCapitalize="off"
-        className={`${chipClass(Boolean(repoQuery))} min-w-0 flex-1 max-w-40 placeholder:text-zinc-600 focus:outline-none ${repoQuery ? '' : CHIP_FOCUS_ACTIVE}`}
-      />
-      {repoQuery && <ClearButton onClick={() => setRepoQuery('')} />}
-    </>
+  const repoChip = (repo: string, active: boolean) => (
+    <Chip
+      key={repo}
+      active={active}
+      onClick={() => {
+        disclosure.current?.focus();
+        repoFilter.toggle(repo);
+      }}
+      label={`Filter by repository ${repo}`}
+      title={repo}
+    >
+      <RepoLabel repo={repo} duplicateNames={duplicateRepoNames} />
+    </Chip>
   );
 
-  const markUrl = `${import.meta.env.BASE_URL}soveng-mark.svg`;
-
-  const clearAll = () => {
-    groupFilter.clear();
-    repoFilter.clear();
-    typeFilter.clear();
-    actorFilter.clear();
-    setRepoQuery('');
-    setReposExpanded(false);
-  };
-
   return (
-    <div className="border-b border-zinc-900 bg-zinc-950/80 backdrop-blur px-3 py-2 space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={clearAll}
-          className="flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-80"
-          title="reset all filters"
-          aria-label="reset all filters"
-        >
-          <img src={markUrl} alt="" className="h-7 w-7 shrink-0 filter-[brightness(0)_invert(1)]" />
-          <h1 className="text-zinc-100 text-base font-medium">heartbeat</h1>
-        </button>
-        <a
-          href="https://sovereignengineering.io"
-          target="_blank"
-          rel="noreferrer noopener"
-          className="text-zinc-600 hover:text-zinc-300 text-xs transition-colors"
-        >
-          by Sovereign Engineering
-        </a>
-      </div>
-
+    <div className="space-y-1.5 sm:space-y-2">
       {groupNames.length > 0 && (
-        <ChipRow label="group:" onClear={clearIfActive(groupFilter)}>
+        <ChipRow
+          compactLabel
+          label="group:"
+          clearLabel="Clear groups"
+          onClear={clearIfActive(groupFilter)}
+        >
           {groupNames.map((group) => (
             <Chip
               key={group}
-              active={has(groupFilter.selected, group)}
+              active={groupFilter.selected?.has(group) ?? false}
               onClick={() => groupFilter.toggle(group)}
             >
               {group}
@@ -199,49 +160,97 @@ export function FilterBar({
         </ChipRow>
       )}
 
-      <div className="flex items-center gap-1.5">{filterRowContent}</div>
-
-      <div className="space-y-2">
-        <ChipRow label="repos:" onClear={repoClearIfActive}>
-          {!repoQuery && (
-            <Chip
-              active={false}
-              onClick={() => setReposExpanded((v) => !v)}
-              title={`${repos.length} repos`}
-            >
-              {reposExpanded ? 'hide' : repoToggleLabel}
-            </Chip>
-          )}
-        </ChipRow>
-        {showRepoChips && (
-          <div className="flex flex-wrap items-center gap-1.5 sm:max-h-[40vh] sm:overflow-y-auto">
-            {renderRepoChips(filteredRepos)}
-          </div>
+      <div role="search" aria-label="Repositories" className="flex items-center gap-1.5">
+        <label htmlFor="repo-search" className="shrink-0 text-xs text-muted">
+          Search repos
+        </label>
+        <input
+          id="repo-search"
+          ref={search}
+          type="search"
+          value={repoQuery}
+          onChange={(e) => setRepoQuery(e.target.value)}
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          className={`${chipClass(Boolean(repoQuery))} min-w-0 flex-1 max-w-48`}
+        />
+        {repoQuery && (
+          <ClearButton
+            label="Clear search"
+            onClick={() => {
+              search.current?.focus();
+              setRepoQuery('');
+            }}
+          />
         )}
       </div>
 
-      <ChipRow label="types:" onClear={clearIfActive(typeFilter)}>
-        {EVENT_TYPES.map((t: EventType) => {
-          const meta = EVENT_TYPE_META[t];
+      <div className="space-y-2">
+        <ChipRow label="repos:" clearLabel="Clear repositories" onClear={clearIfActive(repoFilter)}>
+          <button
+            ref={disclosure}
+            type="button"
+            aria-expanded={reposExpanded}
+            aria-controls="repo-matches"
+            onClick={() => setReposExpanded(!reposExpanded)}
+            className={chipClass()}
+          >
+            {reposExpanded ? `hide ${matchLabel}` : `show ${matchLabel}`}
+          </button>
+          {selectedRepos && [...selectedRepos].map((repo) => repoChip(repo, true))}
+        </ChipRow>
+        <div id="repo-matches" hidden={!reposExpanded}>
+          {reposExpanded && (
+            <div className="flex max-h-40 flex-wrap items-center gap-1.5 overflow-y-auto p-1 sm:max-h-[32vh]">
+              {unselectedMatches.length > 0 ? (
+                unselectedMatches.map((repo) => repoChip(repo, false))
+              ) : (
+                <span className="text-xs text-muted">
+                  {filteredRepos.length ? 'All matching repos selected.' : 'No matching repos.'}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <ChipRow
+        compactLabel
+        label="types:"
+        clearLabel="Clear event types"
+        onClear={clearIfActive(typeFilter)}
+      >
+        {EVENT_TYPES.map((type) => {
+          const meta = EVENT_TYPE_META[type];
           return (
             <Chip
-              key={t}
-              active={has(typeFilter.selected, t)}
-              onClick={() => typeFilter.toggle(t)}
-              title={meta.label}
+              key={type}
+              active={typeFilter.selected?.has(type) ?? false}
+              onClick={() => typeFilter.toggle(type)}
             >
-              <span className={`${meta.colorClass} mr-1`}>{meta.sigil}</span>
+              <span aria-hidden="true" className={`${meta.colorClass} mr-1`}>
+                {meta.sigil}
+              </span>
               {meta.label}
             </Chip>
           );
         })}
       </ChipRow>
 
-      {selectedActors && selectedActors.size > 0 && (
-        <ChipRow label="dev:" onClear={clearIfActive(actorFilter)}>
-          {[...selectedActors].sort().map((a) => (
-            <Chip key={a} active onClick={() => actorFilter.toggle(a)} title={`remove ${a}`}>
-              {a}
+      {selectedActors && (
+        <ChipRow label="dev:" clearLabel="Clear developers" onClear={clearIfActive(actorFilter)}>
+          {[...selectedActors].sort().map((actor) => (
+            <Chip
+              key={actor}
+              active
+              onClick={() => {
+                search.current?.focus();
+                actorFilter.toggle(actor);
+              }}
+              label={`Filter by developer ${actor}`}
+            >
+              {actor}
             </Chip>
           ))}
         </ChipRow>

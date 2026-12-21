@@ -1,220 +1,213 @@
-import { DatasetSchema } from '../src/types';
+import { CurrentDatasetSchema, DatasetSchema, snapshotAge } from '../src/types';
 
-type CheckResult = {
-  label: string;
-  ok: boolean;
-  detail?: string;
-};
-
-type SmokeResponse = {
-  url: URL;
-  status: number;
-  statusText: string;
-  headers: Record<string, string>;
-  body: string;
-};
-
-const REQUIRED_ROOT_HEADERS: Record<string, string> = {
-  'x-content-type-options': 'nosniff',
-};
-
-const STRICT_ROOT_HEADERS: Record<string, string> = {
+const strictHeaders = {
   'content-security-policy': "default-src 'self'",
   'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY',
   'permissions-policy': 'camera=()',
 };
 
-const EVENTS_CACHE_HEADER = 'max-age=0';
-const ASSET_CACHE_HEADER = 'max-age=31536000';
-
-function strictHeaders(): boolean {
-  return (
-    process.argv.includes('--strict-headers') || process.env.HOSTED_SMOKE_STRICT_HEADERS === '1'
-  );
+function requireHeader(headers: Headers, name: string, expected: string) {
+  const directives = headers
+    .get(name)
+    ?.split(/[,;]/)
+    .map((value) => value.trim());
+  if (!directives?.includes(expected)) throw new Error(`expected ${name} to include ${expected}`);
 }
 
-function baseUrl(): URL {
-  const raw =
-    process.argv.find((arg, index) => index > 1 && !arg.startsWith('--')) ??
-    process.env.HOSTED_BASE_URL;
-  if (!raw) {
-    throw new Error('Provide HOSTED_BASE_URL or pass the hosted base URL as the first argument.');
-  }
-  const url = new URL(raw);
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error(`Hosted base URL must use http or https: ${raw}`);
-  }
-  return url;
+function revalidate(headers: Headers) {
+  requireHeader(headers, 'cache-control', 'max-age=0');
+  requireHeader(headers, 'cache-control', 'must-revalidate');
 }
 
-function at(base: URL, path: string): URL {
-  return new URL(path, base);
-}
-
-function curl(args: string[], url: URL): string {
-  const result = Bun.spawnSync({
-    cmd: ['curl', ...args, url.toString()],
-    stdout: 'pipe',
-    stderr: 'pipe',
+// One GET per resource. Limit decoded bytes even when content-length is absent or compressed.
+async function read(url: URL, strict: boolean, ...types: string[]) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(15_000),
+    cache: 'no-store',
+    redirect: strict ? 'manual' : 'follow',
   });
-  if (result.exitCode !== 0) {
-    throw new Error(`${url} curl failed: ${result.stderr.toString().trim()}`);
-  }
-  return result.stdout.toString();
-}
-
-function parseHeaders(
-  raw: string,
-  url: URL,
-): Pick<SmokeResponse, 'status' | 'statusText' | 'headers'> {
-  const blocks = raw
-    .split(/\r?\n\r?\n/)
-    .map((block) => block.trim())
-    .filter(Boolean);
-  const block = blocks.at(-1);
-  if (!block) {
-    throw new Error(`${url} returned no response headers`);
+  const { body, headers, status } = response;
+  const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (status !== 200 || !body || !type || !types.includes(type)) {
+    await body?.cancel();
+    throw new Error(`${url.pathname} returned HTTP ${status}, ${type ?? 'no content type'}`);
   }
 
-  const [statusLine, ...lines] = block.split(/\r?\n/);
-  const statusMatch = statusLine?.match(/^HTTP\/\S+\s+(\d+)\s*(.*)$/i);
-  if (!statusMatch) {
-    throw new Error(`${url} returned malformed status line: ${statusLine}`);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 32 * 1024 * 1024) throw new Error(`${url.pathname} exceeds 32 MiB`);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel();
   }
-
-  const headers: Record<string, string> = {};
-  for (const line of lines) {
-    const separator = line.indexOf(':');
-    if (separator === -1) continue;
-    const name = line.slice(0, separator).trim().toLowerCase();
-    const value = line.slice(separator + 1).trim();
-    headers[name] = headers[name] ? `${headers[name]}, ${value}` : value;
-  }
-
-  return {
-    status: Number(statusMatch[1]),
-    statusText: statusMatch[2] ?? '',
-    headers,
-  };
+  if (!size) throw new Error(`${url.pathname} is empty`);
+  return { headers, bytes: Buffer.concat(chunks), url: new URL(response.url || url) };
 }
 
-async function fetchOk(url: URL): Promise<SmokeResponse> {
-  const head = parseHeaders(curl(['-fsSIL', '--max-time', '15'], url), url);
-  const body = curl(['-fsSL', '--max-time', '15'], url);
-  return { url, ...head, body };
-}
+async function readFeed(base: URL, strict: boolean, previous?: number) {
+  const { headers, bytes } = await read(
+    new URL('data/events.json', base),
+    strict,
+    'application/json',
+  );
+  revalidate(headers);
+  const json: unknown = JSON.parse(bytes.toString());
+  const parsed = CurrentDatasetSchema.safeParse(json);
+  if (parsed.success) return parsed.data;
 
-function header(res: SmokeResponse, name: string): string | null {
-  return res.headers[name.toLowerCase()] ?? null;
-}
-
-function expectHeader(res: SmokeResponse, name: string, expected: string): CheckResult {
-  const actual = header(res, name);
-  return {
-    label: `${name} header`,
-    ok: actual !== null && actual.includes(expected),
-    detail: actual === null ? 'missing' : actual,
-  };
-}
-
-function findAssetPath(html: string): string | null {
-  const match = html.match(/\b(?:src|href)="([^"]*\/assets\/[^"]+)"/);
-  return match?.[1] ?? null;
-}
-
-async function checkRoot(base: URL): Promise<{ html: string; checks: CheckResult[] }> {
-  const res = await fetchOk(at(base, '/'));
-  const html = res.body;
-  const checks: CheckResult[] = [
-    {
-      label: 'root HTML contains app title',
-      ok: html.includes('heartbeat') && html.includes('Sovereign Engineering'),
-    },
-  ];
-  for (const [header, expected] of Object.entries(REQUIRED_ROOT_HEADERS)) {
-    checks.push(expectHeader(res, header, expected));
-  }
-  if (strictHeaders()) {
-    for (const [header, expected] of Object.entries(STRICT_ROOT_HEADERS)) {
-      checks.push(expectHeader(res, header, expected));
+  // During the first rollout the previous release can predate coverage metadata.
+  if (previous !== undefined) {
+    const legacy = DatasetSchema.safeParse(json);
+    if (
+      legacy.success &&
+      !legacy.data.coverage &&
+      Date.parse(legacy.data.generatedAt) === previous
+    ) {
+      return null;
     }
   }
-  return { html, checks };
+  throw new Error('invalid dataset or incomplete coverage');
 }
 
-async function checkEvents(base: URL): Promise<CheckResult[]> {
-  const res = await fetchOk(at(base, '/data/events.json'));
-  const json = JSON.parse(res.body);
-  const dataset = DatasetSchema.parse(json);
-  return [
-    {
-      label: 'events dataset parses',
-      ok: Array.isArray(dataset.events) && dataset.generatedAt.length > 0,
-      detail: `${dataset.events.length} events generated at ${dataset.generatedAt}`,
-    },
-    expectHeader(res, 'cache-control', EVENTS_CACHE_HEADER),
-  ];
-}
-
-async function checkOgImage(base: URL): Promise<CheckResult[]> {
-  const res = await fetchOk(at(base, '/soveng-og-logo.jpg'));
-  const contentType = header(res, 'content-type') ?? '';
-  return [
-    {
-      label: 'OpenGraph image content type',
-      ok: contentType.includes('image/jpeg'),
-      detail: contentType,
-    },
-  ];
-}
-
-async function checkAsset(base: URL, html: string): Promise<CheckResult[]> {
-  const assetPath = findAssetPath(html);
-  if (!assetPath) {
-    return [{ label: 'discover built asset URL', ok: false, detail: 'no /assets/ URL in HTML' }];
+export async function checkFeed(
+  base: URL,
+  after?: string,
+  {
+    strict = false,
+    pause = () => Bun.sleep(30_000),
+    now = Date.now,
+  }: {
+    strict?: boolean;
+    pause?: () => Promise<void>;
+    now?: () => number;
+  } = {},
+) {
+  if (after !== undefined && ['invalid', 'future'].includes(snapshotAge(after, now()))) {
+    throw new Error('expected a valid previous generation');
   }
-  const res = await fetchOk(at(base, assetPath));
-  if (strictHeaders()) {
-    return [expectHeader(res, 'cache-control', ASSET_CACHE_HEADER)];
-  }
-  return [
-    {
-      label: 'built asset loads',
-      ok: res.status >= 200 && res.status < 300,
-      detail: assetPath,
-    },
-  ];
-}
+  const previous = after === undefined ? undefined : Date.parse(after);
 
-function print(checks: CheckResult[]): boolean {
-  let ok = true;
-  for (const check of checks) {
-    if (check.ok) {
-      console.log(`ok - ${check.label}${check.detail ? ` (${check.detail})` : ''}`);
-      continue;
+  for (let attempt = 0; ; attempt++) {
+    const data = await readFeed(base, strict, previous).catch((error) => {
+      throw new Error(`feed verification failed, publication uncertain. ${error.message}`);
+    });
+    if (data) {
+      const age = snapshotAge(data.generatedAt, now());
+      if (age === 'invalid' || age === 'future') throw new Error(`${age} generation`);
+      const generated = Date.parse(data.generatedAt);
+      if (previous === undefined || generated > previous) {
+        if (age === 'stale') throw new Error('stale generation');
+        return data;
+      }
+      if (generated < previous) throw new Error('generation regressed');
     }
-    ok = false;
-    console.error(`not ok - ${check.label}${check.detail ? ` (${check.detail})` : ''}`);
+    if (attempt === 20) throw new Error('generation unchanged after 21 checks');
+    await pause();
   }
-  return ok;
+}
+
+export async function checkSite(base: URL, strict: boolean) {
+  const root = await read(base, strict, 'text/html');
+  requireHeader(root.headers, 'x-content-type-options', 'nosniff');
+  if (strict) {
+    revalidate(root.headers);
+    for (const directive of ["script-src 'self'", "connect-src 'self'", "base-uri 'none'"]) {
+      requireHeader(root.headers, 'content-security-policy', directive);
+    }
+    for (const [header, value] of Object.entries(strictHeaders)) {
+      requireHeader(root.headers, header, value);
+    }
+  }
+  const html = root.bytes.toString();
+  if (!html.includes('heartbeat') || !html.includes('Sovereign Engineering')) {
+    throw new Error('missing heartbeat branding');
+  }
+
+  const js = new Set<string>();
+  const css = new Set<string>();
+  // Preview mounts keep production metadata. Probe the same image in this build.
+  const card = new URL('https://heartbeat.sovereignengineering.io/soveng-og-logo.jpg');
+  const tags = ['property="og:image"', 'property="og:image:secure_url"', 'name="twitter:image"'];
+  const rewriter = new HTMLRewriter();
+  const images = tags.map((tag) => {
+    const values: (string | null)[] = [];
+    rewriter.on(`meta[${tag}]`, {
+      element(element) {
+        values.push(element.getAttribute('content'));
+      },
+    });
+    return values;
+  });
+  rewriter
+    .on('script[src]', {
+      element(element) {
+        const src = element.getAttribute('src');
+        if (src) js.add(src);
+      },
+    })
+    .on('link[rel="stylesheet"][href]', {
+      element(element) {
+        const href = element.getAttribute('href');
+        if (href) css.add(href);
+      },
+    })
+    .transform(html);
+  if (strict && images.some((values) => values.length !== 1 || values[0] !== card.href)) {
+    throw new Error('missing or invalid social image metadata');
+  }
+  if (!js.size || !css.size) throw new Error('missing JS or CSS reference');
+  if ([...js].some((path) => css.has(path))) throw new Error('JS and CSS share a path');
+
+  for (const path of [...js, ...css]) {
+    const url = new URL(path, root.url);
+    if (url.origin !== root.url.origin || !url.pathname.startsWith(root.url.pathname)) {
+      throw new Error('asset outside deployed base');
+    }
+    const types = js.has(path) ? ['application/javascript', 'text/javascript'] : ['text/css'];
+    const asset = await read(url, strict, ...types);
+    if (/^\s*</.test(asset.bytes.toString())) throw new Error(`HTML at ${url.pathname}`);
+    if (strict) {
+      requireHeader(asset.headers, 'cache-control', 'max-age=31536000');
+      requireHeader(asset.headers, 'cache-control', 'immutable');
+    }
+  }
+
+  const image = await read(new URL(card.pathname.slice(1), root.url), strict, 'image/jpeg');
+  if (!image.bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+    throw new Error('invalid OpenGraph JPEG');
+  }
 }
 
 async function main() {
-  const base = baseUrl();
-  const { html, checks: rootChecks } = await checkRoot(base);
-  const checks = [
-    ...rootChecks,
-    ...(await checkEvents(base)),
-    ...(await checkOgImage(base)),
-    ...(await checkAsset(base, html)),
-  ];
-  if (!print(checks)) {
-    process.exit(1);
-  }
+  const args = process.argv.slice(2);
+  const raw = args.find((arg) => !arg.startsWith('--')) ?? process.env.HOSTED_BASE_URL;
+  if (!raw) throw new Error('Pass a base URL or set HOSTED_BASE_URL.');
+  const base = new URL(raw);
+  if (!['http:', 'https:'].includes(base.protocol)) throw new Error('Expected HTTP or HTTPS.');
+  if (!base.pathname.endsWith('/')) base.pathname += '/';
+  if (args.includes('--after')) throw new Error('Use --after=<ISO timestamp>.');
+  const after = args.find((arg) => arg.startsWith('--after='))?.slice('--after='.length);
+  const strict =
+    args.includes('--strict-headers') || process.env.HOSTED_SMOKE_STRICT_HEADERS === '1';
+  const data = await checkFeed(base, after, { strict });
+  console.log(
+    `ok - ${after ? 'advanced' : 'fresh'} generation ${data.generatedAt}, ${data.events.length} events`,
+  );
+  await checkSite(base, strict);
+  console.log('ok - root, JS, CSS, OpenGraph image and headers');
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error('not ok -', error.message);
+    process.exitCode = 1;
+  });
+}

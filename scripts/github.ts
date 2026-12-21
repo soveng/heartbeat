@@ -1,80 +1,155 @@
+import { failureReason, RefreshError, requestSignal, StopRefresh } from './refreshError';
 import { z } from 'zod';
-import { graphql } from '@octokit/graphql';
-import type { CommitNode, GitHubRepoActivity, IssueNode, PrNode, ReleaseNode } from './events';
+import type { REQUEST_LIMITS } from '../src/types';
+import {
+  CommitSchema,
+  type GitHubRepoActivity,
+  IssueSchema,
+  PrSchema,
+  ReleaseSchema,
+} from './events';
 
-const GithubRepoSchema = z.object({
-  full_name: z.string(),
-  archived: z.boolean().default(false),
-  private: z.boolean().default(false),
-});
+const repoName = z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/i);
+const GithubRepoListSchema = z.array(
+  z.object({
+    full_name: repoName,
+    archived: z.boolean(),
+    private: z.boolean(),
+    visibility: z.enum(['public', 'private', 'internal']),
+  }),
+);
 
-const GithubRepoListSchema = z.array(GithubRepoSchema);
-
-type ListOwnerReposOptions = {
+type GitHubOptions = {
   token?: string;
-  apiBase?: string;
+  signal?: AbortSignal;
 };
 
-function githubHeaders(token: string | undefined): Record<string, string> {
-  return {
-    accept: 'application/vnd.github+json',
-    'user-agent': 'soveng-heartbeat',
-    ...(token ? { authorization: `Bearer ${token}` } : {}),
-  };
+export function githubToken(env: Record<string, string | undefined> = process.env) {
+  return env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim();
+}
+
+async function githubJson(
+  url: string,
+  { token = githubToken(), signal: run }: GitHubOptions,
+  body?: string,
+): Promise<{ data: unknown; hasNext: boolean } | undefined> {
+  const signal = requestSignal(run);
+  try {
+    signal.throwIfAborted();
+    const response = await fetch(url, {
+      method: body ? 'POST' : 'GET',
+      body,
+      signal,
+      redirect: 'error',
+      headers: {
+        accept: 'application/vnd.github+json',
+        'user-agent': 'soveng-heartbeat',
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    const retry = response.headers.get('retry-after');
+    const reset = response.headers.get('x-ratelimit-reset');
+    if (
+      response.status === 429 ||
+      retry !== null ||
+      response.headers.get('x-ratelimit-remaining') === '0'
+    ) {
+      const when =
+        retry && /^\d{1,10}$/.test(retry)
+          ? ' retry after ' + retry + 's'
+          : reset && /^\d{1,10}$/.test(reset)
+            ? ' reset at epoch ' + reset
+            : '';
+      throw new StopRefresh('GitHub rate limit' + when);
+    }
+    // Only a missing first REST page permits the org-to-user fallback.
+    if (!body && response.status === 404) return undefined;
+    if (response.status === 401 || response.status === 403)
+      throw new StopRefresh(`GitHub HTTP ${response.status}`);
+    if (!response.ok) throw new RefreshError(`GitHub HTTP ${response.status}`);
+    return {
+      data: await response.json(),
+      hasNext: /;\s*rel="?next"?(?:[,;\s]|$)/i.test(response.headers.get('link') ?? ''),
+    };
+  } catch (error) {
+    if (signal.aborted) throw new StopRefresh('GitHub request cancelled or timed out');
+    if (error instanceof RefreshError) throw error;
+    throw new RefreshError('GitHub request failed');
+  }
 }
 
 async function fetchOwnerReposFromEndpoint(
-  apiBase: string,
   endpoint: 'orgs' | 'users',
   owner: string,
-  token: string | undefined,
+  options: GitHubOptions,
 ): Promise<string[] | null> {
   const repos: string[] = [];
   for (let page = 1; ; page += 1) {
-    const url = `${apiBase}/${endpoint}/${encodeURIComponent(owner)}/repos?per_page=100&page=${page}`;
-    const res = await fetch(url, { headers: githubHeaders(token) });
-    if (res.status === 404) return null;
-    if (!res.ok) {
-      throw new Error(`GitHub repo list failed for ${owner}: ${res.status} ${res.statusText}`);
+    const url = `https://api.github.com/${endpoint}/${encodeURIComponent(owner)}/repos?per_page=100&page=${page}`;
+    try {
+      const response = await githubJson(url, options);
+      if (!response) {
+        if (page === 1) return null;
+        throw new RefreshError('Required owner page not found');
+      }
+      const batch = GithubRepoListSchema.safeParse(response.data);
+      if (!batch.success) throw new RefreshError('Invalid owner repositories');
+      for (const repo of batch.data) {
+        if (!repo.private && repo.visibility === 'public' && !repo.archived)
+          repos.push(repo.full_name);
+      }
+      // Always construct the next page here. Never send credentials to a Link target.
+      if (batch.data.length < 100 && !response.hasNext) break;
+    } catch (error) {
+      const Failure = error instanceof StopRefresh ? StopRefresh : RefreshError;
+      throw new Failure(`${endpoint} page ${page}: ${failureReason(error)}`);
     }
-
-    const batch = GithubRepoListSchema.parse(await res.json());
-    for (const repo of batch) {
-      if (!repo.private && !repo.archived) repos.push(repo.full_name);
-    }
-    if (batch.length < 100) break;
   }
   return repos;
 }
 
 export async function listPublicOwnerRepos(
   owner: string,
-  options: ListOwnerReposOptions = {},
+  options: GitHubOptions = {},
 ): Promise<string[]> {
-  const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
-  const apiBase = options.apiBase ?? 'https://api.github.com';
-  const orgRepos = await fetchOwnerReposFromEndpoint(apiBase, 'orgs', owner, token);
-  const repos =
-    orgRepos ?? (await fetchOwnerReposFromEndpoint(apiBase, 'users', owner, token)) ?? [];
+  const orgRepos = await fetchOwnerReposFromEndpoint('orgs', owner, options);
+  const repos = orgRepos ?? (await fetchOwnerReposFromEndpoint('users', owner, options));
+  if (!repos) throw new RefreshError('users page 1: Required GitHub owner not found');
   return [...new Set(repos)].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
-type RepoQueryResult = {
-  repository: {
-    nameWithOwner: string;
-    defaultBranchRef: { target: { history: { nodes: CommitNode[] } } } | null;
-    pullRequests: { nodes: PrNode[] };
-    issues: { nodes: IssueNode[] };
-    releases: { nodes: ReleaseNode[] };
-  } | null;
-};
+function connection<T extends z.ZodType>(schema: T) {
+  return z.object({ nodes: z.array(schema), pageInfo: z.object({ hasNextPage: z.boolean() }) });
+}
 
-export type RepoFetchLimits = {
-  commits: number;
-  prs: number;
-  issues: number;
-  releases: number;
-};
+const GraphqlResult = z.object({
+  errors: z.array(z.object({ type: z.string().optional() })).optional(),
+  data: z.unknown().optional(),
+});
+
+const RepoQueryResult = z.object({
+  repository: z
+    .object({
+      nameWithOwner: repoName,
+      visibility: z.literal('PUBLIC'),
+      defaultBranchRef: z
+        .object({
+          target: z.object({ history: connection(CommitSchema) }),
+        })
+        .nullable(),
+      pullRequests: connection(PrSchema),
+      issues: connection(IssueSchema),
+      releases: connection(ReleaseSchema),
+    })
+    .nullable(),
+});
+
+const CONNECTIONS = ['commits', 'pullRequests', 'issues', 'releases'] as const;
+export type Connection = (typeof CONNECTIONS)[number];
+export type FetchedActivity = GitHubRepoActivity & { capped: Connection[] };
+
+export type RepoFetchLimits = typeof REQUEST_LIMITS;
 
 const REPO_QUERY = /* GraphQL */ `
   query Repo(
@@ -87,10 +162,14 @@ const REPO_QUERY = /* GraphQL */ `
   ) {
     repository(owner: $owner, name: $name) {
       nameWithOwner
+      visibility
       defaultBranchRef {
         target {
           ... on Commit {
             history(first: $commits) {
+              pageInfo {
+                hasNextPage
+              }
               nodes {
                 oid
                 abbreviatedOid
@@ -109,6 +188,9 @@ const REPO_QUERY = /* GraphQL */ `
         }
       }
       pullRequests(first: $prs, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           number
           title
@@ -126,6 +208,9 @@ const REPO_QUERY = /* GraphQL */ `
         }
       }
       issues(first: $issues, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           number
           title
@@ -138,12 +223,15 @@ const REPO_QUERY = /* GraphQL */ `
         }
       }
       releases(first: $releases, orderBy: { field: CREATED_AT, direction: DESC }) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           tagName
           name
           url
           publishedAt
-          createdAt
+          isDraft
           author {
             login
           }
@@ -154,24 +242,32 @@ const REPO_QUERY = /* GraphQL */ `
 `;
 
 export async function fetchRepoActivity(
-  client: typeof graphql,
+  token: string,
   repoName: string,
   limits: RepoFetchLimits,
-): Promise<GitHubRepoActivity | null> {
+  signal?: AbortSignal,
+): Promise<FetchedActivity | null> {
   const [owner, name] = repoName.split('/');
-  const data = await client<RepoQueryResult>(REPO_QUERY, {
-    owner,
-    name,
-    commits: limits.commits,
-    prs: limits.prs,
-    issues: limits.issues,
-    releases: limits.releases,
-  });
-  const repo = data.repository;
+  const body = JSON.stringify({ query: REPO_QUERY, variables: { owner, name, ...limits } });
+  const response = await githubJson('https://api.github.com/graphql', { token, signal }, body);
+  const envelope = GraphqlResult.safeParse(response?.data);
+  if (!envelope.success) throw new RefreshError('Invalid GitHub GraphQL response');
+  const result = envelope.data;
+  if (result.errors) {
+    if (result.errors.some((error) => error.type === 'RATE_LIMITED'))
+      throw new StopRefresh('GitHub rate limit');
+    throw new RefreshError('GitHub GraphQL error');
+  }
+  const parsed = RepoQueryResult.safeParse(result.data);
+  if (!parsed.success) throw new RefreshError('Expected valid public repository activity');
+  const repo = parsed.data.repository;
   if (!repo) return null;
+  const commits = repo.defaultBranchRef?.target.history;
+  const connections = { ...repo, commits };
   return {
-    repo: repoName,
-    commits: repo.defaultBranchRef?.target.history.nodes ?? [],
+    repo: repo.nameWithOwner,
+    capped: CONNECTIONS.filter((key) => connections[key]?.pageInfo.hasNextPage),
+    commits: commits?.nodes ?? [],
     pullRequests: repo.pullRequests.nodes,
     issues: repo.issues.nodes,
     releases: repo.releases.nodes,

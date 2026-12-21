@@ -1,6 +1,14 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
+@source '../index.html';
+@source './';
 
 @theme {
+  --color-ink: #080808;
+  --color-bone: #eee8dd;
+  --color-muted: #a7a29a;
+  --color-panel: #1b1917;
+  --color-rule: #6b655c;
+  --color-accent: #ed3238;
   --font-mono:
     ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 }
@@ -17,13 +25,41 @@ body,
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-200 font-mono antialiased;
+  @apply bg-ink text-bone font-mono antialiased;
 }
 
 ::selection {
-  @apply bg-orange-500/30 text-zinc-50;
+  @apply bg-accent text-ink;
 }
 
 a {
-  @apply hover:underline;
+  @apply decoration-accent underline-offset-2 hover:underline focus-visible:underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+main {
+  scroll-margin-block-start: 2rem;
+}
+
+main :is(a, button) {
+  scroll-margin-block-start: 2rem;
+}
+
+@media (min-width: 40rem) {
+  main,
+  main :is(a, button) {
+    scroll-margin-block-start: calc(var(--filter-bar-h) + 2rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+  }
 }

@@ -4,22 +4,22 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/soveng-mark.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="theme-color" content="#080808" />
 
     <title>heartbeat &middot; Sovereign Engineering</title>
     <meta
       name="description"
-      content="Live feed of commits, pull requests, issues, and releases across projects explored at Sovereign Engineering cohorts."
+      content="Snapshot of commits, pull requests, issues, and releases across Sovereign Engineering projects."
     />
     <link rel="canonical" href="https://heartbeat.sovereignengineering.io/" />
 
     <!-- OpenGraph -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Sovereign Engineering" />
-    <meta property="og:title" content="heartbeat &middot; live SovEng project activity feed" />
+    <meta property="og:title" content="heartbeat &middot; SovEng project activity snapshot" />
     <meta
       property="og:description"
-      content="Live feed of commits, pull requests, issues, and releases across projects explored at Sovereign Engineering cohorts."
+      content="Snapshot of commits, pull requests, issues, and releases across Sovereign Engineering projects."
     />
     <meta property="og:url" content="https://heartbeat.sovereignengineering.io/" />
     <meta property="og:locale" content="en_US" />
@@ -39,10 +39,10 @@
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@soveng" />
-    <meta name="twitter:title" content="heartbeat &middot; live SovEng project activity feed" />
+    <meta name="twitter:title" content="heartbeat &middot; SovEng project activity snapshot" />
     <meta
       name="twitter:description"
-      content="Live feed of commits, pull requests, issues, and releases across projects explored at Sovereign Engineering cohorts."
+      content="Snapshot of commits, pull requests, issues, and releases across Sovereign Engineering projects."
     />
     <meta
       name="twitter:image"
@@ -51,6 +51,21 @@
     <meta name="twitter:image:alt" content="heartbeat - Sovereign Engineering activity feed" />
   </head>
   <body>
+    <noscript>
+      <main class="mx-auto max-w-2xl space-y-3 p-6 text-bone">
+        <h1 class="text-lg">heartbeat</h1>
+        <p>
+          Heartbeat publishes snapshots of public commits, pull requests, issues, and releases for
+          Sovereign Engineering projects. Enable JavaScript to use the activity timeline and
+          filters.
+        </p>
+        <p>
+          <a class="underline" href="%BASE_URL%data/events.json"
+            >Open the activity snapshot (JSON)</a
+          >
+        </p>
+      </main>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

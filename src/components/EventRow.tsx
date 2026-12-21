@@ -1,10 +1,12 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import type { Event } from '../types';
 import { EVENT_TYPE_META } from '../eventTypes';
 import { RepoLabel } from './RepoLabel';
+import { utcTimestamp } from '../lib/timelinePage';
 
 type Props = {
   event: Event;
+  duplicateRepoNames?: ReadonlySet<string>;
   onSelectRepo?: (repo: string) => void;
   onSelectActor?: (actor: string) => void;
 };
@@ -13,11 +15,13 @@ const FILTER_BUTTON_BASE = 'transition-colors truncate text-left cursor-pointer'
 
 function FilterButton({
   value,
+  label,
   onSelect,
   className,
   children,
 }: {
   value: string;
+  label: string;
   onSelect?: (value: string) => void;
   className: string;
   children: React.ReactNode;
@@ -26,7 +30,8 @@ function FilterButton({
     <button
       type="button"
       onClick={() => onSelect?.(value)}
-      title={`filter by ${value}`}
+      aria-label={label}
+      title={value}
       className={`${FILTER_BUTTON_BASE} ${className}`}
     >
       {children}
@@ -36,13 +41,28 @@ function FilterButton({
 
 export const EventRow = memo(EventRowImpl);
 
-function EventRowImpl({ event, onSelectRepo, onSelectActor }: Props) {
+function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }: Props) {
+  const [titleExpanded, setTitleExpanded] = useState(false);
   const meta = EVENT_TYPE_META[event.type];
-  const time = event.timestamp.slice(11, 16);
+  const time = utcTimestamp(event.timestamp).slice(11, 16);
+  const title = event.title.trim() ? event.title : event.shortId;
+  const canExpandTitle = title.length > 20;
+  const hasActor = Boolean(event.actor.trim());
+
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 py-1 sm:py-0.5 px-2 text-sm leading-6 hover:bg-zinc-900/60">
-      <span className="text-zinc-600 tabular-nums shrink-0">{time}</span>
-      <span className={`${meta.colorClass} shrink-0 w-4 text-center`} title={meta.label}>
+    <div className="flex flex-wrap items-baseline gap-x-3 px-2 py-1 text-sm leading-6 hover:bg-panel sm:py-0.5">
+      <time
+        dateTime={event.timestamp}
+        aria-label={`${time} UTC`}
+        className="shrink-0 text-muted tabular-nums"
+      >
+        {time}
+      </time>
+      <span
+        aria-hidden="true"
+        className={`${meta.colorClass} w-4 shrink-0 text-center`}
+        title={meta.label}
+      >
         {meta.sigil}
       </span>
       <a
@@ -50,36 +70,59 @@ function EventRowImpl({ event, onSelectRepo, onSelectActor }: Props) {
         target="_blank"
         rel="noreferrer noopener"
         title={event.shortId}
-        className={`${meta.colorClass} shrink-0 tabular-nums truncate max-w-[8rem] hover:underline ${event.type === 'commit' ? 'hidden sm:inline' : ''}`}
+        aria-label={`Open ${meta.label} ${event.shortId}`}
+        className={`${meta.colorClass} max-w-[8rem] shrink-0 truncate tabular-nums hover:underline ${event.type === 'commit' ? 'hidden sm:inline' : ''}`}
       >
         {event.shortId}
       </a>
       <FilterButton
         value={event.repo}
+        label={`Filter by repository ${event.repo}`}
         onSelect={onSelectRepo}
-        className="text-zinc-300 sm:text-zinc-500 hover:text-zinc-300 min-w-0 max-w-[40vw] sm:max-w-[14rem]"
+        className="max-w-[40vw] min-w-0 text-bone hover:text-bone sm:max-w-[14rem]"
       >
-        <RepoLabel repo={event.repo} />
+        <RepoLabel repo={event.repo} duplicateNames={duplicateRepoNames} />
       </FilterButton>
-      <FilterButton
-        value={event.actor}
-        onSelect={onSelectActor}
-        className="text-emerald-300/80 hover:text-emerald-200 min-w-0 max-w-[8rem] sm:max-w-[10rem]"
-      >
-        {event.actor}
-      </FilterButton>
-      <a
-        href={event.url}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="text-zinc-500 sm:text-zinc-200 truncate min-w-0 basis-full pl-2 sm:basis-0 sm:flex-1 sm:pl-0"
-        title={event.title}
-      >
-        <span className="sm:hidden text-zinc-700 mr-1" aria-hidden="true">
-          └─
-        </span>
-        {event.title}
-      </a>
+      {hasActor ? (
+        <FilterButton
+          value={event.actor}
+          label={`Filter by developer ${event.actor}`}
+          onSelect={onSelectActor}
+          className="min-w-0 max-w-[8rem] text-emerald-300 hover:text-emerald-200 sm:max-w-[10rem]"
+        >
+          {event.actor}
+        </FilterButton>
+      ) : (
+        <span className="text-muted">unknown</span>
+      )}
+      <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-0 sm:pl-0">
+        <a
+          href={event.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className={`min-w-0 flex-1 text-bone ${canExpandTitle && !titleExpanded ? 'truncate' : 'wrap-anywhere'}`}
+          title={title}
+          aria-label={`${meta.label}: ${title}`}
+          data-event-title=""
+        >
+          <span className="mr-1 text-muted sm:hidden" aria-hidden="true">
+            └─
+          </span>
+          {title}
+        </a>
+        {canExpandTitle && (
+          <button
+            type="button"
+            aria-expanded={titleExpanded}
+            aria-label={titleExpanded ? 'Collapse event title' : 'Show full event title'}
+            title={titleExpanded ? 'Collapse title' : 'Show full title'}
+            onClick={() => setTitleExpanded(!titleExpanded)}
+            className="min-w-6 shrink-0 text-muted hover:text-bone"
+          >
+            {titleExpanded ? '−' : '…'}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

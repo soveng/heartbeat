@@ -24,6 +24,11 @@ jobs:
             exit 1
           fi
 
-          curl --fail-with-body -sS -X POST "$CLOUDFLARE_PAGES_DEPLOY_HOOK_URL"
+          status=$(curl --disable --silent --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout 10 --max-time 30 -X POST "$CLOUDFLARE_PAGES_DEPLOY_HOOK_URL")
+          if [[ "$status" != 2?? ]]; then
+            echo "::error::Deploy hook returned HTTP $status"
+            exit 1
+          fi
         env:
           CLOUDFLARE_PAGES_DEPLOY_HOOK_URL: ${{ secrets.CLOUDFLARE_PAGES_DEPLOY_HOOK_URL }}
