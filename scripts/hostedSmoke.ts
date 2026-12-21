@@ -21,6 +21,15 @@ function revalidate(headers: Headers) {
   requireHeader(headers, 'cache-control', 'must-revalidate');
 }
 
+class UnexpectedResponse extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 // One GET per resource. Limit decoded bytes even when content-length is absent or compressed.
 async function read(url: URL, strict: boolean, ...types: string[]) {
   const response = await fetch(url, {
@@ -32,7 +41,10 @@ async function read(url: URL, strict: boolean, ...types: string[]) {
   const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (status !== 200 || !body || !type || !types.includes(type)) {
     await body?.cancel();
-    throw new Error(`${url.pathname} returned HTTP ${status}, ${type ?? 'no content type'}`);
+    throw new UnexpectedResponse(
+      status,
+      `${url.pathname} returned HTTP ${status}, ${type ?? 'no content type'}`,
+    );
   }
 
   const chunks: Uint8Array[] = [];
@@ -60,21 +72,27 @@ async function readFeedJson(url: URL, strict: boolean) {
 }
 
 async function readFeed(base: URL, strict: boolean, previous?: number) {
-  const json = await readFeedJson(new URL('data/events-v2.json', base), strict);
-  const parsed = CurrentDatasetSchema.safeParse(json);
-  if (parsed.success) return parsed.data;
-
-  // During the first rollout the previous release can predate coverage metadata.
-  if (previous !== undefined) {
-    const legacy = DatasetSchema.safeParse(json);
+  let json: unknown;
+  try {
+    json = await readFeedJson(new URL('data/events-v2.json', base), strict);
+  } catch (error) {
+    // During the first rollout, v1 can prove the old deployment still serves the prior generation.
+    if (!(error instanceof UnexpectedResponse) || error.status !== 404 || previous === undefined)
+      throw error;
+    const legacy = DatasetSchema.safeParse(
+      await readFeedJson(new URL('data/events.json', base), strict),
+    );
     if (
       legacy.success &&
-      !legacy.data.coverage &&
-      Date.parse(legacy.data.generatedAt) === previous
+      Date.parse(legacy.data.generatedAt) === previous &&
+      legacy.data.repos.every((repo) => !repo.startsWith(GITLAB_REPO_PREFIX))
     ) {
       return null;
     }
+    throw error;
   }
+  const parsed = CurrentDatasetSchema.safeParse(json);
+  if (parsed.success) return parsed.data;
   throw new Error('invalid dataset or incomplete coverage');
 }
 

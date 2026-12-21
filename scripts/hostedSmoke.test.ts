@@ -75,12 +75,21 @@ describe('publication smoke', () => {
     const clock = () => Date.parse('2026-12-20T00:00:00Z');
     const generatedAt = new Date(clock()).toISOString();
     const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(feed({ generatedAt: previous, coverage: undefined }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(feed({ generatedAt: previous }))
       .mockResolvedValueOnce(feed({ generatedAt }));
     expect((await checkFeed(base, previous, { pause: noWait, now: clock })).generatedAt).toBe(
       generatedAt,
     );
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+    ]);
   });
 
   test('rejects newer legacy data and malformed unchanged data without waiting', async () => {
@@ -99,12 +108,26 @@ describe('publication smoke', () => {
       .mockResolvedValueOnce(Response.redirect('https://other.test/data/events.json', 302))
       .mockResolvedValueOnce(feed())
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockRejectedValueOnce(new Error('timeout'));
+      .mockRejectedValue(new Error('timeout'));
     await expect(verify(at(-1))).rejects.toThrow('302');
     await expect(verify(at(-1))).rejects.toThrow('regressed');
-    await expect(verify(at(-1))).rejects.toThrow('404');
+    await expect(verify()).rejects.toThrow('404');
     await expect(verify(at(-1))).rejects.toThrow('uncertain');
     expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  test('rejects first-rollout fallback for the wrong v1 generation or a non-404 v2 error', async () => {
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(feed({ generatedAt: at(0) }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('404');
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('500');
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+    ]);
   });
 });
 
