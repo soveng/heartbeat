@@ -169,7 +169,7 @@ export function App() {
   let loadStatusClass = 'sr-only';
   if (snapshot.status === 'loading') {
     loadStatus = 'Loading activity…';
-    loadStatusClass = 'p-6 text-muted';
+    loadStatusClass = 'absolute inset-x-0 top-0 p-6 text-muted';
   } else if (loadFailed) {
     loadStatus =
       snapshot.status === 'malformed' ? 'Activity data is unreadable.' : 'Could not load activity.';
@@ -250,8 +250,8 @@ export function App() {
         <p role="status" className={loadStatusClass}>
           {loadStatus}
         </p>
-        <div className="flex items-start justify-between gap-2 border-b border-rule px-3 py-2 text-xs text-muted">
-          {data && (
+        {data && (
+          <div className="flex items-start justify-between gap-2 border-b border-rule px-3 py-2 text-xs text-muted">
             <ActivityExplorer
               data={data}
               matchingEvents={matchingEvents}
@@ -259,9 +259,9 @@ export function App() {
               day={filters.day}
               setDay={(day) => update({ day })}
             />
-          )}
-          <ExportButton data={data} events={filtered} filters={filters} />
-        </div>
+            <ExportButton data={data} events={filtered} filters={filters} />
+          </div>
+        )}
         {loadFailed && (
           <div className="px-6 pt-3 pb-6">
             <button type="button" onClick={retrySnapshot} className="border border-muted px-2 py-1">
