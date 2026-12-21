@@ -107,9 +107,11 @@ A local catalog still requires network access for owner discovery and activity.
   links use `gitlab.com/namespace/project`, including nested namespaces.
   The importer skips site-only links.
 - At least one catalog project must resolve before the importer adds the public
-  `soveng` group. The default catalog requires GitHub targets in SEC-01
-  through SEC-08 and owner links for `totemize`, `beacon21m` and `Routstr`.
-  SEC-00 may be empty. Overrides can be smaller.
+  `soveng` group. The default catalog requires supported GitHub or GitLab.com
+  project targets in SEC-01 through SEC-08, plus GitHub owner links for
+  `totemize`, `beacon21m` and `Routstr`. SEC-00 may be empty. Overrides can
+  be smaller. Cohorts with only GitLab.com projects are empty in the GitHub
+  compatibility feed.
 - Fetch uses `GITHUB_TOKEN` or the `GH_TOKEN` fallback for GitHub API requests.
   Keep a read-only, public-data credential in the build environment. Never put
   tokens in client variables or provide production secrets to untrusted previews.
