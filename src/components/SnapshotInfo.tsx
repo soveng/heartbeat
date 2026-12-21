@@ -63,7 +63,7 @@ export function SnapshotInfo({
           )}
           {caps.length > 0 && (
             <p>
-              More pages available for{' '}
+              More pages may be available for{' '}
               {caps
                 .map(([kind, count]) => `${kind} (${count} ${count === 1 ? 'repo' : 'repos'})`)
                 .join(', ')}

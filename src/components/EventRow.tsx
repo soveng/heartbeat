@@ -95,7 +95,7 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
       ) : (
         <span className="text-muted">unknown</span>
       )}
-      <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-0 sm:pl-0">
+      <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-24 sm:pl-0">
         <a
           href={event.url}
           target="_blank"
