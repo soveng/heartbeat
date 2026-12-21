@@ -8,7 +8,7 @@ const config = await loadRepoConfig().catch((error) => {
 
 console.log(`Loaded ${config.projectCount} project(s) from ${config.source}`);
 console.log(
-  `Resolved ${config.repos.length} unique GitHub repo(s) across ${Object.keys(config.groups).length} group(s)`,
+  `Resolved ${config.repos.length} unique repo(s) across ${Object.keys(config.groups).length} group(s)`,
 );
 for (const [group, repos] of Object.entries(config.groups)) {
   console.log(`  ${group}: ${repos.length} repo(s)`);

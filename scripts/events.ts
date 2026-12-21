@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { EventSchema, GITHUB_EVENT_URL, type Event, type EventType } from '../src/types';
+import {
+  EventSchema,
+  GITHUB_EVENT_URL,
+  type Event,
+  type EventType,
+  type REQUEST_LIMITS,
+} from '../src/types';
 
 const actor = z.object({ login: z.string().min(1) }).nullable();
 const timestamp = EventSchema.shape.timestamp;
@@ -43,13 +49,18 @@ type PrNode = z.infer<typeof PrSchema>;
 type IssueNode = z.infer<typeof IssueSchema>;
 type ReleaseNode = z.infer<typeof ReleaseSchema>;
 
-export type GitHubRepoActivity = {
+export type RepoActivity = {
   repo: string;
   commits: CommitNode[];
   pullRequests: PrNode[];
   issues: IssueNode[];
   releases: ReleaseNode[];
 };
+
+export const CONNECTIONS = ['commits', 'pullRequests', 'issues', 'releases'] as const;
+export type Connection = (typeof CONNECTIONS)[number];
+export type FetchedActivity = RepoActivity & { capped: Connection[] };
+export type RepoFetchLimits = typeof REQUEST_LIMITS;
 
 type EventInput = {
   repo: string;
@@ -152,7 +163,7 @@ function releaseToEvents(repo: string, n: ReleaseNode): Event[] {
   ];
 }
 
-export function repoActivityToEvents(activity: GitHubRepoActivity): Event[] {
+export function repoActivityToEvents(activity: RepoActivity): Event[] {
   return [
     ...activity.commits.flatMap((n) => commitToEvents(activity.repo, n)),
     ...activity.pullRequests.flatMap((n) => prToEvents(activity.repo, n)),

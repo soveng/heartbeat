@@ -3,23 +3,26 @@ import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   CurrentDatasetSchema,
+  GITLAB_REPO_PREFIX,
   REQUEST_LIMITS,
   type CatalogCoverage,
   type Event,
 } from '../src/types';
+import { fetchRepoActivity, githubToken } from './github';
+import { fetchGitLabActivity } from './gitlab';
 import {
-  fetchRepoActivity,
-  githubToken,
+  repoActivityToEvents,
+  withRepo,
   type RepoFetchLimits,
   type FetchedActivity,
   type Connection,
-} from './github';
-import { repoActivityToEvents, withRepo } from './events';
+} from './events';
 import { loadRepoConfig, type RepoGroupConfig } from './repoSources';
-import { failureReason, RefreshError, StopRefresh } from './refreshError';
+import { failureReason, RefreshError, requestBudget, StopRefresh } from './refreshError';
 
 const WINDOW_DAYS = 90;
-const OUT_PATH = resolve(import.meta.dir, '../public/data/events.json');
+const FULL_PATH = resolve(import.meta.dir, '../public/data/events-v2.json');
+const GITHUB_PATH = resolve(import.meta.dir, '../public/data/events.json');
 
 type FetchDatasetOptions = {
   fetchActivity: (repo: string, limits: RepoFetchLimits) => Promise<FetchedActivity | null>;
@@ -101,11 +104,8 @@ function mergeActivity(
   repositories.set(canonical, source);
 }
 
-export async function buildDatasetFromConfig(
-  config: RepoGroupConfig,
-  options: FetchDatasetOptions,
-) {
-  const { generatedAt, signal } = options;
+async function collectActivity(config: RepoGroupConfig, options: FetchDatasetOptions) {
+  const { signal } = options;
   const repositories = new Map<string, Repository>();
   const health: FetchHealth = {
     requested: config.repos.length,
@@ -135,6 +135,8 @@ export async function buildDatasetFromConfig(
         record(index + 1, 'Repository not found or inaccessible');
         continue;
       }
+      if (isGitHubRepo(repo) !== isGitHubRepo(activity.repo))
+        throw new RefreshError('Repository provider mismatch');
       mergeActivity(repositories, repo, activity);
       health.successful++;
     } catch (error) {
@@ -147,7 +149,15 @@ export async function buildDatasetFromConfig(
     const details = [...failures].map(([reason, position]) => `Activity #${position}: ${reason}`);
     throw new UnhealthyFetchError(health, details.join('. ') || 'No repositories requested');
   }
+  return { repositories, health };
+}
 
+function assembleDataset(
+  config: RepoGroupConfig,
+  repositories: Map<string, Repository>,
+  health: FetchHealth,
+  generatedAt: Date,
+) {
   const end = generatedAt.toISOString();
   const cutoff = new Date(generatedAt.getTime() - WINDOW_DAYS * 86_400_000).toISOString();
   const events: Event[] = [];
@@ -193,11 +203,51 @@ export async function buildDatasetFromConfig(
   });
 }
 
-export async function writeSnapshot(
-  path: string,
-  dataset: Awaited<ReturnType<typeof buildDatasetFromConfig>>,
-  signal?: AbortSignal,
+function isGitHubRepo(repo: string) {
+  return !repo.startsWith(GITLAB_REPO_PREFIX);
+}
+
+export async function buildDatasetFromConfig(
+  config: RepoGroupConfig,
+  options: FetchDatasetOptions,
 ) {
+  const { repositories, health } = await collectActivity(config, options);
+  return assembleDataset(config, repositories, health, options.generatedAt);
+}
+
+export async function buildSnapshotPair(config: RepoGroupConfig, options: FetchDatasetOptions) {
+  const { repositories, health } = await collectActivity(config, options);
+  const full = assembleDataset(config, repositories, health, options.generatedAt);
+
+  const repos = config.repos.filter(isGitHubRepo);
+  const groups = new Map<string, string[]>();
+  const emptyGroups = [...config.emptyGroups];
+  for (const [group, members] of Object.entries(config.groups)) {
+    const githubMembers = members.filter(isGitHubRepo);
+    if (githubMembers.length) groups.set(group, githubMembers);
+    else emptyGroups.push(group);
+  }
+  const githubConfig = {
+    ...config,
+    repos,
+    groups: Object.fromEntries(groups),
+    emptyGroups: emptyGroups.sort(),
+    skippedLinkCount: config.skippedLinkCount + config.gitlabLinkCount,
+  };
+  const githubRepositories = new Map([...repositories].filter(([repo]) => isGitHubRepo(repo)));
+  const githubHealth = { ...health, requested: repos.length, successful: repos.length };
+  const github = assembleDataset(
+    githubConfig,
+    githubRepositories,
+    githubHealth,
+    options.generatedAt,
+  );
+  return { full, github };
+}
+
+type CurrentDataset = ReturnType<typeof assembleDataset>;
+
+async function stageSnapshot(path: string, dataset: CurrentDataset, signal?: AbortSignal) {
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
   const prefix = '.' + basename(path) + '.';
@@ -211,30 +261,62 @@ export async function writeSnapshot(
     } finally {
       await file.close();
     }
-    signal?.throwIfAborted();
-    await rename(temp, path);
+    return temp;
   } catch (error) {
     await unlink(temp);
     throw error;
   }
 }
 
+export async function writeSnapshots(
+  snapshots: { path: string; dataset: CurrentDataset }[],
+  signal?: AbortSignal,
+) {
+  const staged = new Map<string, string>();
+  try {
+    for (const { path, dataset } of snapshots) {
+      staged.set(await stageSnapshot(path, dataset, signal), path);
+    }
+    signal?.throwIfAborted();
+    for (const [temp, path] of staged) {
+      await rename(temp, path);
+      staged.delete(temp);
+    }
+  } finally {
+    for (const temp of staged.keys()) await unlink(temp);
+  }
+}
+
+export function writeSnapshot(path: string, dataset: CurrentDataset, signal?: AbortSignal) {
+  return writeSnapshots([{ path, dataset }], signal);
+}
+
 async function main() {
   const generatedAt = new Date();
   const signal = AbortSignal.timeout(10 * 60_000);
+  const takeRequest = requestBudget();
   const token = getToken();
-  const config = await loadRepoConfig({ signal });
+  const config = await loadRepoConfig({ signal, takeRequest });
   console.log(
     `Fetching ${config.repos.length} repo(s) from ${config.projectCount} project(s), source=${config.source}`,
   );
-  const dataset = await buildDatasetFromConfig(config, {
+  const { full, github } = await buildSnapshotPair(config, {
     generatedAt,
     signal,
-    fetchActivity: (repo, limits) => fetchRepoActivity(token, repo, limits, signal),
+    fetchActivity: (repo, limits) =>
+      repo.startsWith(GITLAB_REPO_PREFIX)
+        ? fetchGitLabActivity(repo, limits, { signal, takeRequest })
+        : fetchRepoActivity(token, repo, limits, signal, takeRequest),
   });
-  await writeSnapshot(OUT_PATH, dataset, signal);
+  await writeSnapshots(
+    [
+      { path: FULL_PATH, dataset: full },
+      { path: GITHUB_PATH, dataset: github },
+    ],
+    signal,
+  );
   console.log(
-    `Wrote ${dataset.events.length} events, ${dataset.coverage.successful} successful requests`,
+    `Wrote ${full.events.length} events (${github.events.length} GitHub), ${full.coverage.successful} successful requests`,
   );
 }
 

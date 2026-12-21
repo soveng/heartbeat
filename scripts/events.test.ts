@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { DatasetSchema } from '../src/types';
-import { repoActivityToEvents, type GitHubRepoActivity } from './events';
+import { repoActivityToEvents, type RepoActivity } from './events';
 
 const repo = 'owner/project';
 
 describe('repoActivityToEvents', () => {
   test('maps GitHub activity to stable heartbeat events', () => {
-    const activity: GitHubRepoActivity = {
+    const activity: RepoActivity = {
       repo,
       commits: [
         {
@@ -74,7 +74,7 @@ describe('repoActivityToEvents', () => {
   });
 
   test('maps closed unmerged PRs separately from merged PRs', () => {
-    const activity: GitHubRepoActivity = {
+    const activity: RepoActivity = {
       repo,
       commits: [],
       pullRequests: [

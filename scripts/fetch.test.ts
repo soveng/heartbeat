@@ -3,7 +3,7 @@ import { UnhealthyFetchError, writeSnapshot, buildDatasetFromConfig, getToken } 
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { RefreshError, StopRefresh } from './refreshError';
-import type { FetchedActivity } from './github';
+import type { FetchedActivity } from './events';
 import type { RepoGroupConfig } from './repoSources';
 
 const generatedAt = new Date('2026-05-10T00:00:00Z');
@@ -13,6 +13,7 @@ const config: RepoGroupConfig = {
   groups: { 'SEC-01': ['owner/a', 'owner/b'] },
   emptyGroups: ['SEC-00'],
   skippedLinkCount: 0,
+  gitlabLinkCount: 0,
   source: 'test',
   ownerCount: 0,
   projectCount: 2,
