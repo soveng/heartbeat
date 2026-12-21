@@ -11,7 +11,7 @@ export async function loadEvents(
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<SnapshotResult> {
   signal.throwIfAborted();
-  const url = `${import.meta.env.BASE_URL ?? '/'}data/events.json`;
+  const url = `${import.meta.env.BASE_URL ?? '/'}data/events-v2.json`;
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener('abort', abort, { once: true });

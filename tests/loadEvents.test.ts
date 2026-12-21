@@ -11,7 +11,7 @@ const legacy = {
 test('loads a quiet legacy snapshot and keeps coverage unknown', async () => {
   const { signal } = new AbortController();
   const result = await loadEvents(signal, async (url, init) => {
-    expect(url).toBe('/data/events.json');
+    expect(url).toBe('/data/events-v2.json');
     expect(init.cache).toBe('no-cache');
     expect(init.signal?.aborted).toBe(false);
     return Response.json(legacy);
@@ -25,7 +25,11 @@ test('distinguishes network and HTTP failures from malformed data, then retries'
   const network = await loadEvents(signal, async () => {
     throw new Error('network unavailable');
   });
-  const http = await loadEvents(signal, async () => new Response(null, { status: 404 }));
+  const attempts: string[] = [];
+  const http = await loadEvents(signal, async (url) => {
+    attempts.push(url);
+    return new Response(null, { status: 404 });
+  });
   const damagedBody = new ReadableStream({
     start(controller) {
       controller.error(new Error('connection reset'));
@@ -38,6 +42,7 @@ test('distinguishes network and HTTP failures from malformed data, then retries'
 
   expect(network).toEqual({ status: 'request-failure' });
   expect(http).toEqual({ status: 'request-failure' });
+  expect(attempts).toEqual(['/data/events-v2.json']);
   expect(truncated).toEqual({ status: 'request-failure' });
   expect(invalidJson.status).toBe('malformed');
   expect(invalidShape.status).toBe('malformed');
