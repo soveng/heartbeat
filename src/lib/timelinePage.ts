@@ -35,12 +35,13 @@ export function timelinePage(
   return [...days.values()];
 }
 
-export function filterKey(filters: EventFilters): string {
+export function filterKey(filters: EventFilters, day: string | null = null): string {
   const sorted = (selection: ReadonlySet<string> | null) => selection && [...selection].sort();
   return JSON.stringify([
     sorted(filters.matchingRepos),
     sorted(filters.repoSelection),
     sorted(filters.typeSelection),
     sorted(filters.actorSelection),
+    day,
   ]);
 }

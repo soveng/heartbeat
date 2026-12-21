@@ -7,6 +7,7 @@ test('reads legacy comma lists and escaped values', () => {
   );
 
   expect(filters).toEqual({
+    ...emptyFilters,
     groups: new Set(['SEC-01', 'unknown']),
     repos: new Set(['org/one', 'other/two']),
     types: new Set(['commit']),
@@ -59,11 +60,26 @@ test('edits one filter without dropping other URL state', () => {
 });
 
 test('drops empty selections and resets only filter parameters', () => {
-  const href = 'https://example.test/?groups=missing&repos=known&devs=a&types=commit&q=abc&x=1#day';
+  const href =
+    'https://example.test/?groups=missing&repos=known&devs=a&types=commit&q=abc&day=2026-04-01&x=1#day';
   const deselected = serializeUrlFilters(href, { groups: new Set() });
   expect(deselected.searchParams.has('groups')).toBe(false);
   expect(deselected.searchParams.get('repos')).toBe('known');
 
   const reset = serializeUrlFilters(href, emptyFilters);
   expect(reset.href).toBe('https://example.test/?x=1#day');
+});
+
+test('round-trips a valid UTC day without changing other URL state', () => {
+  const href =
+    'https://example.test/b/?groups=SEC-01&repos=Org%2FRepo&types=commit&devs-v1=Example%2C+Alex&q=org&x=one&x=two#day';
+  const selected = serializeUrlFilters(href, { day: '2024-02-29' });
+  expect(parseUrlFilters(selected.search)).toEqual({
+    ...parseUrlFilters(new URL(href).search),
+    day: '2024-02-29',
+  });
+  expect(serializeUrlFilters(selected.href, { day: null }).href).toBe(href);
+  for (const day of ['2026-02-29', '2026-04-31', '2026-2-01', '2026-02-01T00:00:00Z', '']) {
+    expect(parseUrlFilters(`?day=${day}`).day).toBeNull();
+  }
 });

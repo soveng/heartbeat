@@ -78,6 +78,8 @@ test('paging identity ignores selection order and preserves active empty group u
     filterKey({ ...base, actorSelection: new Set(['bob', 'alice']) }),
   );
   expect(filterKey({ ...base, matchingRepos: new Set() })).not.toBe(filterKey(base));
+  expect(filterKey(base, '2026-05-09')).not.toBe(filterKey(base, '2026-05-08'));
+  expect(filterKey(base, '2026-05-09')).not.toBe(filterKey(base));
 });
 
 test('uses the short ID and describes an unknown developer when activity has no title or actor', () => {
