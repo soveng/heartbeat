@@ -47,9 +47,7 @@ const MergeRequest = z
     merge_user: user.optional(),
     merged_by: user.optional(),
   })
-  .refine((mr) =>
-    mr.state === 'merged' ? mr.merged_at !== null : mr.state !== 'closed' || mr.closed_at !== null,
-  );
+  .refine((mr) => mr.state !== 'closed' || mr.closed_at !== null);
 
 const Release = z.object({
   tag_name: z
@@ -63,13 +61,18 @@ const Release = z.object({
 
 type Requests = { signal?: AbortSignal; takeRequest?: () => void };
 
-async function gitlabJson(url: string, label: string, options: Requests, allowMissing = false) {
+async function gitlabJson(
+  url: string,
+  label: string,
+  options: Requests,
+  projectLookup = false,
+): Promise<{ data?: unknown; hasNext?: boolean; movedTo?: string } | null> {
   const signal = requestSignal(options.signal);
   try {
     signal.throwIfAborted();
     options.takeRequest?.();
     const response = await fetch(url, {
-      redirect: 'error',
+      redirect: projectLookup ? 'manual' : 'error',
       signal,
       headers: { accept: 'application/json' },
     });
@@ -79,7 +82,13 @@ async function gitlabJson(url: string, label: string, options: Requests, allowMi
       response.headers.get('ratelimit-remaining') === '0'
     )
       throw new StopRefresh('Rate limit');
-    if (allowMissing && response.status === 404) return null;
+    if (projectLookup && response.status === 404) return null;
+    if (projectLookup && (response.status === 301 || response.status === 308)) {
+      const location = response.headers.get('location') ?? '';
+      const match = /^(?:https:\/\/gitlab\.com)?\/api\/v4\/projects\/([1-9][0-9]*)$/.exec(location);
+      if (!match || match[0] !== location) throw new RefreshError('Invalid project redirect');
+      return { movedTo: match[1] };
+    }
     if (response.status === 401 || response.status === 403)
       throw new StopRefresh(`HTTP ${response.status}`);
     if (!response.ok) throw new RefreshError(`HTTP ${response.status}`);
@@ -106,8 +115,11 @@ export async function fetchGitLabActivity(
     throw new RefreshError('Invalid GitLab repository name');
   const metadata = await gitlabJson(API + encodeURIComponent(path), 'project', options, true);
   if (!metadata) return null;
-  const project = Project.safeParse(metadata.data);
-  if (!project.success) throw new RefreshError('Expected valid public GitLab project');
+  const movedTo = metadata.movedTo;
+  const resolved = movedTo ? await gitlabJson(API + movedTo, 'project', options) : metadata;
+  const project = Project.safeParse(resolved?.data);
+  if (!project.success || (movedTo && String(project.data.id) !== movedTo))
+    throw new RefreshError('Expected valid public GitLab project');
   const base = API + project.data.id;
   const repo = GITLAB_REPO_PREFIX + project.data.path_with_namespace;
   const web = `https://${repo}/-/`;
@@ -140,6 +152,23 @@ export async function fetchGitLabActivity(
     MergeRequest,
     recent,
   );
+  for (const [index, mr] of mergeRequests.entries()) {
+    if (mr.state !== 'merged' || mr.merged_at !== null) continue;
+    const result = await gitlabJson(
+      `${base}/merge_requests/${mr.iid}`,
+      'merge request detail',
+      options,
+    );
+    const detail = MergeRequest.safeParse(result?.data);
+    if (
+      !detail.success ||
+      detail.data.iid !== mr.iid ||
+      detail.data.state !== 'merged' ||
+      detail.data.merged_at === null
+    )
+      throw new RefreshError('GitLab merge request detail: Invalid activity');
+    mergeRequests[index] = detail.data;
+  }
   const issues = await page('issues', 'issues', limits.issues, Issue, {
     ...recent,
     confidential: 'false',

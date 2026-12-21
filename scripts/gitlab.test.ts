@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { CurrentDatasetSchema, REQUEST_LIMITS } from '../src/types';
 import { buildDatasetFromConfig, buildSnapshotPair, writeSnapshot, writeSnapshots } from './fetch';
@@ -84,8 +84,8 @@ test('collects bounded public GitLab activity and normalizes its event records',
       '13/issues?per_page=50&scope=all&state=all&order_by=updated_at&sort=desc&confidential=false',
       '13/releases?per_page=20&order_by=released_at&sort=desc',
     ]);
-    for (const [, options] of request.mock.calls) {
-      expect(options?.redirect).toBe('error');
+    for (const [index, [, options]] of request.mock.calls.entries()) {
+      expect(options?.redirect).toBe(index === 0 ? 'manual' : 'error');
       expect([...new Headers(options?.headers)]).toEqual([['accept', 'application/json']]);
     }
     const badLink = {
@@ -243,6 +243,21 @@ test('stages both snapshots before committing either one', async () => {
     ).rejects.toThrow();
     expect(await readFile(first, 'utf8')).toBe(beforeFirst);
     expect(await readFile(second, 'utf8')).toBe(beforeSecond);
+    const blocked = dir + '/blocked.json';
+    await mkdir(blocked);
+    for (const firstExists of [true, false]) {
+      if (!firstExists) await unlink(first);
+      await expect(
+        writeSnapshots([
+          { path: first, dataset: next },
+          { path: blocked, dataset: next },
+        ]),
+      ).rejects.toThrow();
+      if (firstExists) expect(await readFile(first, 'utf8')).toBe(beforeFirst);
+      else await expect(readFile(first, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(second, 'utf8')).toBe(beforeSecond);
+      expect((await readdir(dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    }
     await writeSnapshots([
       { path: first, dataset: next },
       { path: second, dataset: next },
@@ -329,5 +344,103 @@ test('blocks partial refresh and preserves previous bytes through each endpoint 
   } finally {
     request.mockRestore();
     await rm(dir, { recursive: true });
+  }
+});
+
+test('follows one budgeted metadata redirect to the same GitLab API project ID', async () => {
+  const redirect = (location: string, status = 301) =>
+    new Response(null, { status, headers: { location } });
+  const request = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'));
+  try {
+    for (const target of [
+      'https://example.invalid/api/v4/projects/13',
+      'https://user:secret@gitlab.com/api/v4/projects/13',
+      'https://gitlab.com/api/v4/projects/13?token=marker',
+      '/api/v4/projects/13/issues',
+    ]) {
+      request.mockClear();
+      request.mockResolvedValueOnce(redirect(target));
+      await expect(fetchGitLabActivity(repo, REQUEST_LIMITS)).rejects.toThrow(
+        /GitLab project: Invalid project redirect$/,
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+    for (const response of [
+      redirect('/api/v4/projects/14', 308),
+      Response.json({ ...publicProject, visibility: 'private' }),
+      Response.json({ ...publicProject, id: 14 }),
+    ]) {
+      request.mockClear();
+      request
+        .mockResolvedValueOnce(redirect('/api/v4/projects/13', 308))
+        .mockResolvedValueOnce(response);
+      await expect(fetchGitLabActivity(repo, REQUEST_LIMITS)).rejects.toThrow(
+        /GitLab (project: HTTP 308|project)$|Expected valid public GitLab project/,
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    }
+    request.mockClear();
+    request.mockResolvedValueOnce(redirect('/api/v4/projects/13'));
+    await expect(
+      fetchGitLabActivity(repo, REQUEST_LIMITS, { takeRequest: requestBudget(1) }),
+    ).rejects.toThrow('Refresh request budget exhausted');
+    expect(request).toHaveBeenCalledTimes(1);
+
+    request.mockResolvedValueOnce(redirect('https://gitlab.com/api/v4/projects/13', 308));
+    request.mockResolvedValueOnce(Response.json(publicProject));
+    for (let i = 0; i < 4; i++) request.mockResolvedValueOnce(Response.json([]));
+    expect(
+      (await fetchGitLabActivity(repo, REQUEST_LIMITS, { takeRequest: requestBudget(6) }))?.repo,
+    ).toBe(scope);
+    expect(request.mock.calls[2][0]).toBe('https://gitlab.com/api/v4/projects/13');
+    expect(request.mock.calls[2][1]?.redirect).toBe('error');
+    expect([...new Headers(request.mock.calls[2][1]?.headers)]).toEqual([
+      ['accept', 'application/json'],
+    ]);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test('resolves an unreported merge timestamp with one budgeted detail request', async () => {
+  const mr = { ...item, state: 'merged', closed_at: null, merged_at: null };
+  const request = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'));
+  const list = () =>
+    request
+      .mockResolvedValueOnce(Response.json(publicProject))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([mr]));
+  try {
+    list();
+    request.mockResolvedValueOnce(
+      Response.json({ ...mr, merged_at: date, merge_user: { username: 'bob' } }),
+    );
+    request.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([]));
+    const activity = await fetchGitLabActivity(repo, REQUEST_LIMITS, {
+      takeRequest: requestBudget(6),
+    });
+    expect(activity?.pullRequests[0]).toMatchObject({ mergedAt: date, mergedBy: { login: 'bob' } });
+    expect(request.mock.calls[3][0]).toBe('https://gitlab.com/api/v4/projects/13/merge_requests/1');
+
+    for (const detail of [
+      mr,
+      { ...mr, iid: 2, merged_at: date },
+      { ...mr, state: 'opened', merged_at: date },
+    ]) {
+      request.mockClear();
+      list().mockResolvedValueOnce(Response.json(detail));
+      await expect(fetchGitLabActivity(repo, REQUEST_LIMITS)).rejects.toThrow(
+        'GitLab merge request detail: Invalid activity',
+      );
+      expect(request).toHaveBeenCalledTimes(4);
+    }
+    request.mockClear();
+    list();
+    await expect(
+      fetchGitLabActivity(repo, REQUEST_LIMITS, { takeRequest: requestBudget(3) }),
+    ).rejects.toThrow('Refresh request budget exhausted');
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    request.mockRestore();
   }
 });

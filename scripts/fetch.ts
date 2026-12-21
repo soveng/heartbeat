@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
+import { link, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   CurrentDatasetSchema,
@@ -273,17 +273,41 @@ export async function writeSnapshots(
   signal?: AbortSignal,
 ) {
   const staged = new Map<string, string>();
+  const backups = new Map<string, string>();
+  const replaced: string[] = [];
   try {
     for (const { path, dataset } of snapshots) {
       staged.set(await stageSnapshot(path, dataset, signal), path);
     }
+    // Only files replaced before the final rename may need restoration.
+    for (const [temp, path] of [...staged].slice(0, -1)) {
+      const backup = temp.replace(/\.tmp$/, '.previous.tmp');
+      try {
+        await link(path, backup);
+        backups.set(path, backup);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
     signal?.throwIfAborted();
     for (const [temp, path] of staged) {
       await rename(temp, path);
+      replaced.push(path);
       staged.delete(temp);
     }
+  } catch (error) {
+    // A process kill between renames bypasses rollback. Publish only the complete build.
+    for (const path of replaced.reverse()) {
+      const backup = backups.get(path);
+      // Leave the backup available if the filesystem also rejects restoration.
+      backups.delete(path);
+      if (backup) await rename(backup, path);
+      else await unlink(path);
+    }
+    throw error;
   } finally {
     for (const temp of staged.keys()) await unlink(temp);
+    for (const backup of backups.values()) await unlink(backup);
   }
 }
 
