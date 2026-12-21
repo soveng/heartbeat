@@ -36,6 +36,17 @@ export const required = [
     'publication smoke',
     'waits through the known legacy generation until current coverage arrives',
   ],
+  [
+    'scripts/gitlab.test.ts',
+    '',
+    'blocks partial refresh and preserves previous bytes through each endpoint failure',
+  ],
+  ['tests/explorer.test.ts', '', 'counts UTC dates within both inclusive snapshot endpoints'],
+  [
+    'tests/exportEvents.test.ts',
+    '',
+    'exports all filtered rows in timeline order, including rows beyond one page',
+  ],
 ];
 
 export function checkReport(xml: string) {

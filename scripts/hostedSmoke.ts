@@ -1,4 +1,5 @@
-import { CurrentDatasetSchema, DatasetSchema, snapshotAge } from '../src/types';
+import { isDeepStrictEqual } from 'node:util';
+import { CurrentDatasetSchema, DatasetSchema, GITLAB_REPO_PREFIX, snapshotAge } from '../src/types';
 
 const strictHeaders = {
   'content-security-policy': "default-src 'self'",
@@ -20,6 +21,15 @@ function revalidate(headers: Headers) {
   requireHeader(headers, 'cache-control', 'must-revalidate');
 }
 
+class UnexpectedResponse extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 // One GET per resource. Limit decoded bytes even when content-length is absent or compressed.
 async function read(url: URL, strict: boolean, ...types: string[]) {
   const response = await fetch(url, {
@@ -31,7 +41,10 @@ async function read(url: URL, strict: boolean, ...types: string[]) {
   const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (status !== 200 || !body || !type || !types.includes(type)) {
     await body?.cancel();
-    throw new Error(`${url.pathname} returned HTTP ${status}, ${type ?? 'no content type'}`);
+    throw new UnexpectedResponse(
+      status,
+      `${url.pathname} returned HTTP ${status}, ${type ?? 'no content type'}`,
+    );
   }
 
   const chunks: Uint8Array[] = [];
@@ -49,32 +62,71 @@ async function read(url: URL, strict: boolean, ...types: string[]) {
     await reader.cancel();
   }
   if (!size) throw new Error(`${url.pathname} is empty`);
-  return { headers, bytes: Buffer.concat(chunks), url: new URL(response.url || url) };
+  return { headers, bytes: Buffer.concat(chunks), type, url: new URL(response.url || url) };
+}
+
+async function readFeedJson(url: URL, strict: boolean) {
+  const { headers, bytes } = await read(url, strict, 'application/json');
+  revalidate(headers);
+  return JSON.parse(bytes.toString()) as unknown;
 }
 
 async function readFeed(base: URL, strict: boolean, previous?: number) {
-  const { headers, bytes } = await read(
-    new URL('data/events.json', base),
-    strict,
-    'application/json',
-  );
-  revalidate(headers);
-  const json: unknown = JSON.parse(bytes.toString());
-  const parsed = CurrentDatasetSchema.safeParse(json);
-  if (parsed.success) return parsed.data;
-
-  // During the first rollout the previous release can predate coverage metadata.
-  if (previous !== undefined) {
-    const legacy = DatasetSchema.safeParse(json);
+  const url = new URL('data/events-v2.json', base);
+  const types = previous === undefined ? ['application/json'] : ['application/json', 'text/html'];
+  const response = await read(url, strict, ...types).catch((error: unknown) => {
+    if (previous === undefined || !(error instanceof UnexpectedResponse) || error.status !== 404)
+      throw error;
+    return error;
+  });
+  if (response instanceof UnexpectedResponse || response.type === 'text/html') {
+    if (!(response instanceof UnexpectedResponse)) {
+      const root = await read(base, strict, 'text/html');
+      if (!response.bytes.equals(root.bytes)) {
+        throw new Error(`${url.pathname} returned HTML that differs from the mounted root`);
+      }
+    }
+    // Pages can return the root HTML for a missing asset. Confirm the old v1 generation before waiting.
+    const legacy = DatasetSchema.safeParse(
+      await readFeedJson(new URL('data/events.json', base), strict),
+    );
     if (
       legacy.success &&
-      !legacy.data.coverage &&
-      Date.parse(legacy.data.generatedAt) === previous
+      Date.parse(legacy.data.generatedAt) === previous &&
+      legacy.data.repos.every((repo) => !repo.startsWith(GITLAB_REPO_PREFIX))
     ) {
       return null;
     }
+    if (response instanceof UnexpectedResponse) throw response;
+    throw new Error(`${url.pathname} returned HTML and v1 did not verify the prior generation`);
   }
+  revalidate(response.headers);
+  const json: unknown = JSON.parse(response.bytes.toString());
+  const parsed = CurrentDatasetSchema.safeParse(json);
+  if (parsed.success) return parsed.data;
   throw new Error('invalid dataset or incomplete coverage');
+}
+
+export async function checkCompatibilityFeed(
+  base: URL,
+  strict: boolean,
+  current: ReturnType<typeof CurrentDatasetSchema.parse>,
+) {
+  const json = await readFeedJson(new URL('data/events.json', base), strict);
+  const legacy = CurrentDatasetSchema.safeParse(json);
+  const isGitHub = (repo: string) => !repo.startsWith(GITLAB_REPO_PREFIX);
+  if (
+    !legacy.success ||
+    Date.parse(legacy.data.generatedAt) !== Date.parse(current.generatedAt) ||
+    legacy.data.windowDays !== current.windowDays ||
+    !isDeepStrictEqual(legacy.data.repos, current.repos.filter(isGitHub)) ||
+    !isDeepStrictEqual(
+      legacy.data.events,
+      current.events.filter((event) => isGitHub(event.repo)),
+    )
+  ) {
+    throw new Error('GitHub compatibility feed does not match current generation');
+  }
 }
 
 export async function checkFeed(
@@ -198,6 +250,7 @@ async function main() {
   const strict =
     args.includes('--strict-headers') || process.env.HOSTED_SMOKE_STRICT_HEADERS === '1';
   const data = await checkFeed(base, after, { strict });
+  await checkCompatibilityFeed(base, strict, data);
   console.log(
     `ok - ${after ? 'advanced' : 'fresh'} generation ${data.generatedAt}, ${data.events.length} events`,
   );

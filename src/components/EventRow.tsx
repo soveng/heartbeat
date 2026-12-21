@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
-import type { Event } from '../types';
-import { EVENT_TYPE_META } from '../eventTypes';
+import { GITLAB_REPO_PREFIX, type Event } from '../types';
+import { eventTypeMeta } from '../eventTypes';
 import { RepoLabel } from './RepoLabel';
 import { utcTimestamp } from '../lib/timelinePage';
 
@@ -43,7 +43,7 @@ export const EventRow = memo(EventRowImpl);
 
 function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }: Props) {
   const [titleExpanded, setTitleExpanded] = useState(false);
-  const meta = EVENT_TYPE_META[event.type];
+  const meta = eventTypeMeta(event.type, event.repo.startsWith(GITLAB_REPO_PREFIX) ? 'MR' : 'PR');
   const time = utcTimestamp(event.timestamp).slice(11, 16);
   const title = event.title.trim() ? event.title : event.shortId;
   const canExpandTitle = title.length > 20;
@@ -95,7 +95,7 @@ function EventRowImpl({ event, duplicateRepoNames, onSelectRepo, onSelectActor }
       ) : (
         <span className="text-muted">unknown</span>
       )}
-      <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-0 sm:pl-0">
+      <div className="flex min-w-0 basis-full items-baseline gap-1 pl-2 sm:flex-1 sm:basis-24 sm:pl-0">
         <a
           href={event.url}
           target="_blank"

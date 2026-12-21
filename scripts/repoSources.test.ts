@@ -8,9 +8,36 @@ import {
   githubReferenceFromUrl,
   loadRepoConfig,
   loadShowcaseProjects,
+  repoReferenceFromUrl,
   type GithubOwnerRepoLister,
   type ShowcaseProject,
 } from './repoSources';
+
+test('parses nested GitLab projects and keeps equal paths distinct across providers', async () => {
+  expect(repoReferenceFromUrl('https://gitlab.com/a/Nested/project.git/-/issues/1')).toEqual({
+    type: 'repo',
+    repo: 'gitlab.com/a/Nested/project',
+  });
+  expect(repoReferenceFromUrl('https://gitlab.com.example.test/a/b')).toEqual({ type: 'skip' });
+  for (const url of [
+    'https://gitlab.com/group',
+    'https://user:secret@gitlab.com/a/b',
+    'https://gitlab.com:8080/a/b',
+    'http://gitlab.com/a/b',
+    'https://gitlab.com/a%2fb/project',
+  ])
+    expect(() => repoReferenceFromUrl(url)).toThrow('Invalid GitLab project link');
+  const config = await buildRepoGroupsFromProjects(
+    [
+      { name: 'GitHub', cohort: 'one', link: 'https://github.com/a/b' },
+      { name: 'GitLab', cohort: 'two', link: 'https://gitlab.com/a/b' },
+    ],
+    async () => [],
+  );
+  expect(config.repos).toEqual(['a/b', 'gitlab.com/a/b']);
+  expect(config.groups).toEqual({ one: ['a/b'], two: ['gitlab.com/a/b'] });
+  expect(config.skippedLinkCount).toBe(0);
+});
 
 describe('githubReferenceFromUrl', () => {
   test('normalizes repository URLs and strips deeper paths', () => {

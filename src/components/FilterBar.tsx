@@ -1,6 +1,6 @@
 import { useMemo, useRef, type ReactNode } from 'react';
 import { EVENT_TYPES } from '../types';
-import { EVENT_TYPE_META } from '../eventTypes';
+import { eventTypeMeta, type RequestLabel } from '../eventTypes';
 import type { FilterControl } from '../lib/useUrlFilters';
 import { RepoLabel } from './RepoLabel';
 
@@ -23,6 +23,7 @@ type Props = {
   actorFilter: FilterControl;
   repoQuery: string;
   setRepoQuery: (next: string) => void;
+  requestLabel?: RequestLabel;
 };
 
 function Chip({
@@ -105,6 +106,7 @@ export function FilterBar({
   actorFilter,
   repoQuery,
   setRepoQuery,
+  requestLabel,
 }: Props) {
   const search = useRef<HTMLInputElement>(null);
   const disclosure = useRef<HTMLButtonElement>(null);
@@ -222,7 +224,7 @@ export function FilterBar({
         onClear={clearIfActive(typeFilter)}
       >
         {EVENT_TYPES.map((type) => {
-          const meta = EVENT_TYPE_META[type];
+          const meta = eventTypeMeta(type, requestLabel);
           return (
             <Chip
               key={type}

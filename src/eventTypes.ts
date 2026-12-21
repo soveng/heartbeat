@@ -51,3 +51,15 @@ export const EVENT_TYPE_META: Record<EventType, EventTypeMeta> = {
     colorClass: 'text-yellow-400',
   },
 };
+
+export type RequestLabel = 'PR' | 'MR' | 'PR/MR';
+
+export function eventTypeMeta(type: EventType, requestLabel: RequestLabel = 'PR') {
+  const meta = EVENT_TYPE_META[type];
+  if (requestLabel === 'PR' || !type.startsWith('pr_')) return meta;
+  return {
+    ...meta,
+    label: meta.label.replace('PR', requestLabel),
+    plural: meta.plural.replace('PR', requestLabel),
+  };
+}

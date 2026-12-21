@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { checkFeed, checkSite } from './hostedSmoke';
+import { CurrentDatasetSchema } from '../src/types';
+import { checkCompatibilityFeed, checkFeed, checkSite } from './hostedSmoke';
 
 afterEach(() => mock.restore());
 
@@ -63,7 +64,7 @@ describe('publication smoke', () => {
     request.mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed({ generatedAt: at(0) }));
     expect((await verify(quiet.generatedAt)).generatedAt).toBe(at(0));
     for (const [input, options] of request.mock.calls) {
-      expect(String(input)).toBe('https://example.test/dashboard/data/events.json');
+      expect(String(input)).toBe('https://example.test/dashboard/data/events-v2.json');
       expect(options?.redirect).toBe('manual');
       expect(options?.method ?? 'GET').toBe('GET');
     }
@@ -74,12 +75,21 @@ describe('publication smoke', () => {
     const clock = () => Date.parse('2026-12-20T00:00:00Z');
     const generatedAt = new Date(clock()).toISOString();
     const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(feed({ generatedAt: previous, coverage: undefined }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(feed({ generatedAt: previous }))
       .mockResolvedValueOnce(feed({ generatedAt }));
     expect((await checkFeed(base, previous, { pause: noWait, now: clock })).generatedAt).toBe(
       generatedAt,
     );
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+    ]);
   });
 
   test('rejects newer legacy data and malformed unchanged data without waiting', async () => {
@@ -98,13 +108,106 @@ describe('publication smoke', () => {
       .mockResolvedValueOnce(Response.redirect('https://other.test/data/events.json', 302))
       .mockResolvedValueOnce(feed())
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockRejectedValueOnce(new Error('timeout'));
+      .mockRejectedValue(new Error('timeout'));
     await expect(verify(at(-1))).rejects.toThrow('302');
     await expect(verify(at(-1))).rejects.toThrow('regressed');
-    await expect(verify(at(-1))).rejects.toThrow('404');
+    await expect(verify()).rejects.toThrow('404');
     await expect(verify(at(-1))).rejects.toThrow('uncertain');
     expect(request).toHaveBeenCalledTimes(4);
   });
+
+  test('rejects first-rollout fallback for the wrong v1 generation or a non-404 v2 error', async () => {
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(feed({ generatedAt: at(0) }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('404');
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('500');
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+    ]);
+  });
+
+  test('waits through Pages HTML for missing v2 only when the mounted root and prior v1 match', async () => {
+    const oldPage = '<!doctype html><title>Previous deployment</title>';
+    const html = (body = oldPage) =>
+      new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(feed())
+      .mockResolvedValueOnce(feed({ generatedAt: at(0) }));
+    expect((await verify(quiet.generatedAt)).generatedAt).toBe(at(0));
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base.href,
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+    ]);
+
+    request.mockClear();
+    request
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(html('Different page'))
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(feed({ generatedAt: at(0) }))
+      .mockResolvedValueOnce(
+        new Response('{', { headers: { ...cache, 'content-type': 'application/json' } }),
+      )
+      .mockResolvedValueOnce(html());
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('differs from the mounted root');
+    await expect(verify(quiet.generatedAt)).rejects.toThrow(
+      'v1 did not verify the prior generation',
+    );
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('publication uncertain');
+    await expect(verify()).rejects.toThrow('HTTP 200, text/html');
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base.href,
+      base + 'data/events-v2.json',
+      base.href,
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+      base + 'data/events-v2.json',
+    ]);
+  });
+});
+
+test('requires the compatibility feed to have the same GitHub rows and generation', async () => {
+  const hashpool = 'gitlab.com/vnprc/hashpool';
+  const current = CurrentDatasetSchema.parse({
+    ...quiet,
+    repos: [...quiet.repos, hashpool],
+    groups: { 'SEC-08': [...quiet.repos, hashpool] },
+    catalog: { ...quiet.catalog, groupCounts: { 'SEC-08': 2 } },
+    coverage: { ...quiet.coverage, requested: 2, successful: 2 },
+  });
+  const commit = {
+    repo: 'one/two',
+    type: 'commit',
+    id: 'one/two:commit:one',
+    timestamp: quiet.generatedAt,
+    url: 'https://github.com/one/two/commit/one',
+    title: 'Commit',
+    actor: 'Dev',
+    shortId: 'one',
+  };
+  const request = spyOn(network, 'fetch')
+    .mockResolvedValueOnce(feed())
+    .mockResolvedValueOnce(feed({ events: [commit] }))
+    .mockResolvedValueOnce(feed({ generatedAt: at(0) }));
+  await expect(checkCompatibilityFeed(base, true, current)).resolves.toBeUndefined();
+  for (let i = 0; i < 2; i++) {
+    await expect(checkCompatibilityFeed(base, true, current)).rejects.toThrow(
+      'GitHub compatibility feed does not match current generation',
+    );
+  }
+  for (const [url] of request.mock.calls) {
+    expect(String(url)).toBe('https://example.test/dashboard/data/events.json');
+  }
 });
 
 describe('site smoke', () => {

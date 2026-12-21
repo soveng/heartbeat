@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { EVENT_TYPES, type EventType } from './types';
-import { EVENT_TYPE_META } from './eventTypes';
+import { EVENT_TYPES, GITLAB_REPO_PREFIX, type EventType } from './types';
+import { eventTypeMeta, type RequestLabel } from './eventTypes';
 import { useEventSnapshot } from './lib/useEventSnapshot';
 import { useUrlFilters } from './lib/useUrlFilters';
 import {
@@ -13,9 +13,12 @@ import {
   toggleRepoSelection,
 } from './lib/filterEvents';
 import { filterKey } from './lib/timelinePage';
+import { selectActivityEvents } from './lib/explorer';
 import { Timeline } from './components/Timeline';
 import { FilterBar } from './components/FilterBar';
 import { SnapshotInfo } from './components/SnapshotInfo';
+import { ActivityExplorer } from './components/ActivityExplorer';
+import { ExportButton } from './components/ExportButton';
 
 export function App() {
   const { state: snapshot, freshness, retry } = useEventSnapshot();
@@ -69,14 +72,22 @@ export function App() {
     };
   }, []);
 
-  const { repoNames, totals, duplicateRepoNames } = useMemo(() => {
+  const { repoNames, totals, duplicateRepoNames, requestLabel } = useMemo(() => {
     const repoNames = new Set(data?.repos);
     const totals: Partial<Record<EventType, number>> = {};
     for (const event of data?.events ?? []) {
       repoNames.add(event.repo);
       totals[event.type] = (totals[event.type] ?? 0) + 1;
     }
-    return { repoNames, totals, duplicateRepoNames: findDuplicateRepoNames(repoNames) };
+    const hasGitLab = [...repoNames].some((repo) => repo.startsWith(GITLAB_REPO_PREFIX));
+    const hasGitHub = [...repoNames].some((repo) => !repo.startsWith(GITLAB_REPO_PREFIX));
+    const requestLabel: RequestLabel = hasGitLab ? (hasGitHub ? 'PR/MR' : 'MR') : 'PR';
+    return {
+      repoNames,
+      totals,
+      duplicateRepoNames: findDuplicateRepoNames(repoNames),
+      requestLabel,
+    };
   }, [data]);
   const groupRepos = useMemo(
     () => (data ? reposInGroups(data.groups, filters.groups) : null),
@@ -112,11 +123,15 @@ export function App() {
     }),
     [matchingRepos, repoSelection, filters.types, filters.devs],
   );
-  const filtered = useMemo(
+  const matchingEvents = useMemo(
     () => (data ? filterEvents(data.events, criteria) : []),
     [data, criteria],
   );
-  const pagingKey = useMemo(() => filterKey(criteria), [criteria]);
+  const filtered = useMemo(
+    () => (data ? selectActivityEvents(data, matchingEvents, filters.day) : matchingEvents),
+    [data, matchingEvents, filters.day],
+  );
+  const pagingKey = useMemo(() => filterKey(criteria, filters.day), [criteria, filters.day]);
   const onSelectRepo = useCallback(
     (repo: string) => {
       lastRowControl.current = document.activeElement;
@@ -139,7 +154,7 @@ export function App() {
   const statParts: string[] = [];
   for (const type of EVENT_TYPES) {
     const total = totals[type];
-    const { label, plural } = EVENT_TYPE_META[type];
+    const { label, plural } = eventTypeMeta(type, requestLabel);
     if (total) statParts.push(`${fmt(total)} ${total === 1 ? label : plural}`);
   }
   const catalogStatus = data?.catalog
@@ -160,8 +175,8 @@ export function App() {
       snapshot.status === 'malformed' ? 'Activity data is unreadable.' : 'Could not load activity.';
     loadStatusClass = 'px-6 pt-6 text-red-300';
   } else if (snapshot.status === 'quiet') {
-    loadStatus = `No activity in this snapshot’s ${snapshot.data.windowDays}-day window.`;
-    loadStatusClass = 'px-3 py-8 text-muted';
+    loadStatus = 'This snapshot contains no observed events.';
+    loadStatusClass = 'px-3 py-4 text-muted';
   }
 
   const retrySnapshot = () => {
@@ -209,7 +224,7 @@ export function App() {
         </div>
         {data && (
           <>
-            <SnapshotInfo data={data} freshness={freshness} />
+            <SnapshotInfo data={data} freshness={freshness} requestLabel={requestLabel} />
             <FilterBar
               groups={data.groups}
               filteredRepos={repoChips}
@@ -226,6 +241,7 @@ export function App() {
               actorFilter={control('devs')}
               repoQuery={filters.q}
               setRepoQuery={(q) => update({ q })}
+              requestLabel={requestLabel}
             />
           </>
         )}
@@ -234,6 +250,18 @@ export function App() {
         <p role="status" className={loadStatusClass}>
           {loadStatus}
         </p>
+        {data && (
+          <div className="flex items-start justify-between gap-2 border-b border-rule px-3 py-2 text-xs text-muted">
+            <ActivityExplorer
+              data={data}
+              matchingEvents={matchingEvents}
+              selectedEvents={filtered}
+              day={filters.day}
+              setDay={(day) => update({ day })}
+            />
+            <ExportButton data={data} events={filtered} filters={filters} />
+          </div>
+        )}
         {loadFailed && (
           <div className="px-6 pt-3 pb-6">
             <button type="button" onClick={retrySnapshot} className="border border-muted px-2 py-1">

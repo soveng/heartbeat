@@ -5,6 +5,38 @@
 [Local re-audit follow-up](#local-re-audit-follow-up--2026-12-21) records the
 latest checks. Findings below describe the original audit.
 
+## Static activity explorer follow-up · 2026-12-21 UTC
+
+The build produces a combined GitHub and public GitLab.com snapshot at
+`data/events-v2.json` and a GitHub-only compatibility snapshot at
+`data/events.json`. Both use the same generation time. The browser uses the
+combined feed for the UTC activity grid, actor-label counts, timeline and
+filtered JSON export. Sampling still limits observed activity. Legacy
+coverage and part-day observations remain visible in the explorer.
+
+- **Local checks.** At `5df5cef`, 94 tests passed with 673 assertions.
+  Headless Chromium checks at `d6000a2` covered keyboard focus, contrast,
+  day selection and history, actor labels, JSON download, legacy coverage,
+  retry and interrupted reads. Physical devices, browser zoom and screen
+  reader announcements were outside these checks.
+- **Layout and timing.** Across 18 cold contexts comparing `5df5cef` with
+  `8bbefbd`, both builds used the same 5,680-row fixture with synthetic
+  GitLab events. Ordered timeline rows, counts and request totals matched.
+  Both recorded zero passive load layout shift and zero horizontal overflow.
+  Delayed loads after keyboard focus moved to the results still produced
+  layout shifts in two short viewports. Focused results stayed visible.
+  Slow clear and longest load task medians rose from 724 to 832 ms and
+  514 to 708 ms. Paired deltas varied in sign and ranges overlapped.
+- **Feature cost.** Compressed JS grew by 1,987 B and CSS by 337 B. One
+  throttled probe with 500 visible rows measured 85 ms to open the explorer
+  and 134 ms to open the actor table. Export prepared all 5,680 matches in
+  79 ms and made zero additional HTTP requests.
+- **Live preflight.** Discovery found 210 targets, including 209 GitHub
+  repos and Hashpool on GitLab.com. GitLab stopped the live refresh with
+  HTTP 429 and `Retry-After: 3600` before it generated a mixed feed.
+  Production served the GitHub-only snapshot with 209 repos at preflight.
+  Use release PR checks for the latest live preview and publication status.
+
 ## Release prep · 2026-12-21
 
 Production still serves the July 31 snapshot. In a fresh live run, collection

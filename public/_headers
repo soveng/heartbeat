@@ -11,6 +11,9 @@
 /data/events.json
   Cache-Control: public, max-age=0, must-revalidate
 
+/data/events-v2.json
+  Cache-Control: public, max-age=0, must-revalidate
+
 /
   Cache-Control: public, max-age=0, must-revalidate
 

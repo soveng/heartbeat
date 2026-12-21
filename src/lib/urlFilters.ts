@@ -1,7 +1,12 @@
+import { parseActivityDay } from './explorer';
+
 const selectionKeys = ['groups', 'repos', 'types', 'devs'] as const;
 export type SelectionKey = (typeof selectionKeys)[number];
 
-export type UrlFilters = Record<SelectionKey, ReadonlySet<string> | null> & { q: string };
+export type UrlFilters = Record<SelectionKey, ReadonlySet<string> | null> & {
+  q: string;
+  day: string | null;
+};
 
 export const emptyFilters: UrlFilters = {
   groups: null,
@@ -9,6 +14,7 @@ export const emptyFilters: UrlFilters = {
   types: null,
   devs: null,
   q: '',
+  day: null,
 };
 
 export function parseUrlFilters(search: string): UrlFilters {
@@ -27,6 +33,7 @@ export function parseUrlFilters(search: string): UrlFilters {
     types: values('types'),
     devs: values('devs'),
     q: params.get('q') ?? '',
+    day: parseActivityDay(params.get('day')),
   };
 }
 
@@ -50,6 +57,11 @@ export function serializeUrlFilters(href: string, changes: Partial<UrlFilters>):
   if (changes.q !== undefined) {
     if (changes.q) url.searchParams.set('q', changes.q);
     else url.searchParams.delete('q');
+  }
+  if (changes.day !== undefined) {
+    const day = parseActivityDay(changes.day);
+    if (day) url.searchParams.set('day', day);
+    else url.searchParams.delete('day');
   }
   return url;
 }

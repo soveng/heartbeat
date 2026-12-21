@@ -1,12 +1,13 @@
 import { failureReason, RefreshError, requestSignal, StopRefresh } from './refreshError';
 import { z } from 'zod';
-import type { REQUEST_LIMITS } from '../src/types';
 import {
+  CONNECTIONS,
   CommitSchema,
-  type GitHubRepoActivity,
+  type FetchedActivity,
   IssueSchema,
   PrSchema,
   ReleaseSchema,
+  type RepoFetchLimits,
 } from './events';
 
 const repoName = z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/i);
@@ -22,6 +23,7 @@ const GithubRepoListSchema = z.array(
 type GitHubOptions = {
   token?: string;
   signal?: AbortSignal;
+  takeRequest?: () => void;
 };
 
 export function githubToken(env: Record<string, string | undefined> = process.env) {
@@ -30,12 +32,13 @@ export function githubToken(env: Record<string, string | undefined> = process.en
 
 async function githubJson(
   url: string,
-  { token = githubToken(), signal: run }: GitHubOptions,
+  { token = githubToken(), signal: run, takeRequest }: GitHubOptions,
   body?: string,
 ): Promise<{ data: unknown; hasNext: boolean } | undefined> {
   const signal = requestSignal(run);
   try {
     signal.throwIfAborted();
+    takeRequest?.();
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET',
       body,
@@ -145,12 +148,6 @@ const RepoQueryResult = z.object({
     .nullable(),
 });
 
-const CONNECTIONS = ['commits', 'pullRequests', 'issues', 'releases'] as const;
-export type Connection = (typeof CONNECTIONS)[number];
-export type FetchedActivity = GitHubRepoActivity & { capped: Connection[] };
-
-export type RepoFetchLimits = typeof REQUEST_LIMITS;
-
 const REPO_QUERY = /* GraphQL */ `
   query Repo(
     $owner: String!
@@ -246,10 +243,15 @@ export async function fetchRepoActivity(
   repoName: string,
   limits: RepoFetchLimits,
   signal?: AbortSignal,
+  takeRequest?: () => void,
 ): Promise<FetchedActivity | null> {
   const [owner, name] = repoName.split('/');
   const body = JSON.stringify({ query: REPO_QUERY, variables: { owner, name, ...limits } });
-  const response = await githubJson('https://api.github.com/graphql', { token, signal }, body);
+  const response = await githubJson(
+    'https://api.github.com/graphql',
+    { token, signal, takeRequest },
+    body,
+  );
   const envelope = GraphqlResult.safeParse(response?.data);
   if (!envelope.success) throw new RefreshError('Invalid GitHub GraphQL response');
   const result = envelope.data;

@@ -18,6 +18,34 @@ export type EventType = z.infer<typeof EventTypeSchema>;
 export const STALE_AFTER_MS = 12 * 60 * 60 * 1000;
 export const REQUEST_LIMITS = { commits: 100, prs: 50, issues: 50, releases: 20 };
 export const GITHUB_EVENT_URL = /^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9._-]+\/\S+$/i;
+export const GITLAB_REPO_PREFIX = 'gitlab.com/';
+export const GITLAB_PROJECT_PATH = /^(?:[a-z0-9_][a-z0-9._-]*\/)+[a-z0-9_][a-z0-9._-]*$/i;
+const GITHUB_REPO = /^[a-z0-9-]+\/[a-z0-9._-]+$/i;
+const GITLAB_EVENT_URL =
+  /^https:\/\/gitlab\.com\/((?:[a-zA-Z0-9_][a-zA-Z0-9._-]*\/)+[a-zA-Z0-9_][a-zA-Z0-9._-]*)\/-\/(commit|merge_requests|issues|releases)\/([^\s/?#\\]+)$/;
+
+function validRepo(repo: string) {
+  return repo.startsWith(GITLAB_REPO_PREFIX)
+    ? GITLAB_PROJECT_PATH.test(repo.slice(GITLAB_REPO_PREFIX.length))
+    : GITHUB_REPO.test(repo);
+}
+
+function validEventUrl(
+  repo: string,
+  type: EventType,
+  url: string,
+  repoByName: Map<string, string>,
+) {
+  if (!repo.startsWith(GITLAB_REPO_PREFIX)) return GITHUB_EVENT_URL.test(url);
+  const match = GITLAB_EVENT_URL.exec(url);
+  if (!match) return false;
+  const [, path, category, id] = match;
+  if (repoByName.get(GITLAB_REPO_PREFIX + path.toLowerCase()) !== repo) return false;
+  if (type === 'commit') return category === 'commit' && /^[0-9a-f]{40}$/i.test(id);
+  if (type.startsWith('pr_')) return category === 'merge_requests' && /^[1-9][0-9]*$/.test(id);
+  if (type.startsWith('issue_')) return category === 'issues' && /^[1-9][0-9]*$/.test(id);
+  return category === 'releases' && !/^(?:\.|%2e){1,2}$/i.test(id);
+}
 const instant = z.iso.datetime({ offset: true });
 
 export function snapshotAge(generatedAt: string, nowMs: number) {
@@ -64,14 +92,21 @@ const CoverageSchema = z.object({
   capped: z.object({ commits: count, pullRequests: count, issues: count, releases: count }),
 });
 
-function validEvents(events: Event[], names: Set<string>, generatedAt: string, windowDays: number) {
+function validEvents(
+  events: Event[],
+  names: Set<string>,
+  repoByName: Map<string, string>,
+  generatedAt: string,
+  windowDays: number,
+) {
   const ids = new Set<string>();
   const end = Date.parse(generatedAt);
   const cutoff = end - windowDays * 86_400_000;
   let previous = end;
   let previousId = '';
   for (const { repo, type, id, timestamp, url } of events) {
-    if (!names.has(repo) || ids.has(id) || !GITHUB_EVENT_URL.test(url)) return false;
+    if (!names.has(repo) || ids.has(id) || !validEventUrl(repo, type, url, repoByName))
+      return false;
     ids.add(id);
     const prefix = repo + ':' + type + ':';
     if (!id.startsWith(prefix) || id.length === prefix.length) return false;
@@ -101,19 +136,32 @@ export const DatasetSchema = z
       if (!coverage) return !Object.keys(aliases).length && !canonicalNames;
       if (!catalog || !catalog.projectCount) return false;
       const names = new Set(repos);
+      if (!repos.every(validRepo)) return false;
+      const repoByName = new Map(repos.map((repo) => [repo.toLowerCase(), repo]));
+      if (repoByName.size !== repos.length) return false;
+      for (const [alias, repo] of Object.entries(aliases)) {
+        const mapped = repoByName.get(alias.toLowerCase());
+        if (
+          !validRepo(alias) ||
+          !names.has(repo) ||
+          names.has(alias) ||
+          (mapped !== undefined && mapped !== repo) ||
+          alias.startsWith(GITLAB_REPO_PREFIX) !== repo.startsWith(GITLAB_REPO_PREFIX)
+        )
+          return false;
+        repoByName.set(alias.toLowerCase(), repo);
+      }
       // Canonical names only add search terms. They cannot replace a requested spelling.
       if (canonicalNames) {
-        const known = new Set(
-          [...repos, ...Object.keys(aliases)].map((name) => name.toLowerCase()),
-        );
         for (const [name, repo] of Object.entries(canonicalNames)) {
           if (
-            !/^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(name) ||
-            known.has(name.toLowerCase()) ||
-            !names.has(repo)
+            !validRepo(name) ||
+            repoByName.has(name.toLowerCase()) ||
+            !names.has(repo) ||
+            name.startsWith(GITLAB_REPO_PREFIX) !== repo.startsWith(GITLAB_REPO_PREFIX)
           )
             return false;
-          known.add(name.toLowerCase());
+          repoByName.set(name.toLowerCase(), repo);
         }
       }
       const membership = Object.values(groups);
@@ -123,7 +171,6 @@ export const DatasetSchema = z
         coverage.ownersResolved === coverage.ownersRequested &&
         names.size === repos.length &&
         coverage.requested === names.size + Object.keys(aliases).length &&
-        Object.entries(aliases).every(([alias, repo]) => !names.has(alias) && names.has(repo)) &&
         Object.values(coverage.capped).every((n) => n <= names.size) &&
         Object.keys(catalog.groupCounts).length === groupNames.length &&
         new Set(groupNames).size === groupNames.length &&
@@ -133,7 +180,7 @@ export const DatasetSchema = z
           (members) =>
             new Set(members).size === members.length && members.every((repo) => names.has(repo)),
         ) &&
-        validEvents(events, names, data.generatedAt, data.windowDays)
+        validEvents(events, names, repoByName, data.generatedAt, data.windowDays)
       );
     }, 'Inconsistent snapshot coverage'),
   );

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { failureReason, RefreshError, requestSignal } from './refreshError';
+import { failureReason, RefreshError, requestBudget, requestSignal } from './refreshError';
 import { listPublicOwnerRepos } from './github';
+import { GITLAB_PROJECT_PATH, GITLAB_REPO_PREFIX } from '../src/types';
 
 export const DEFAULT_PROJECTS_JSON_URL =
   'https://raw.githubusercontent.com/soveng/website/master/content/projects.json';
@@ -46,6 +47,7 @@ export type RepoGroupConfig = {
   groups: Record<string, string[]>;
   emptyGroups: string[];
   skippedLinkCount: number;
+  gitlabLinkCount: number;
   source: string;
   projectCount: number;
   ownerCount: number;
@@ -59,6 +61,7 @@ type BuildOptions = {
 type LoadRepoConfigOptions = BuildOptions & {
   projectsSource?: string;
   signal?: AbortSignal;
+  takeRequest?: () => void;
   listOwnerRepos?: GithubOwnerRepoLister;
 };
 
@@ -100,6 +103,33 @@ export function githubReferenceFromUrl(rawUrl: string): GithubReference {
   throw new RefreshError('Invalid GitHub project link');
 }
 
+export function repoReferenceFromUrl(rawUrl: string): GithubReference {
+  let url: URL;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    return { type: 'skip' };
+  }
+  if (url.hostname !== 'gitlab.com') return githubReferenceFromUrl(rawUrl);
+  if (url.protocol !== 'https:' || url.port || url.username || url.password)
+    throw new RefreshError('Invalid GitLab project link');
+  try {
+    const path = url.pathname
+      .split('/-/')[0]
+      .replace(/^\//, '')
+      .replace(/\/$/, '')
+      .split('/')
+      .map(decodeURIComponent);
+    if (path.some((part) => part.includes('/'))) throw new Error();
+    const project = path.join('/').replace(/\.git$/i, '');
+    if (GITLAB_PROJECT_PATH.test(project))
+      return { type: 'repo', repo: GITLAB_REPO_PREFIX + project };
+  } catch {
+    // Malformed project links must be corrected at the catalog source.
+  }
+  throw new RefreshError('Invalid GitLab project link');
+}
+
 function projectLinks(project: ShowcaseProject): string[] {
   return [
     project.link,
@@ -116,6 +146,7 @@ export async function buildRepoGroupsFromProjects(
   const groups = new Map<string, Set<string>>();
   const seenGroups = new Set<string>();
   let skippedLinkCount = 0;
+  let gitlabLinkCount = 0;
   const ownerCache = new Map<string, string[]>();
 
   function addRepo(group: string, repo: string) {
@@ -141,9 +172,11 @@ export async function buildRepoGroupsFromProjects(
     seenGroups.add(cohort);
     for (const rawLink of projectLinks(project)) {
       try {
-        const ref = githubReferenceFromUrl(rawLink);
-        if (ref.type === 'repo') addRepo(cohort, ref.repo);
-        else if (ref.type === 'owner') await addOwner(ref.owner, cohort);
+        const ref = repoReferenceFromUrl(rawLink);
+        if (ref.type === 'repo') {
+          addRepo(cohort, ref.repo);
+          if (ref.repo.startsWith(GITLAB_REPO_PREFIX)) gitlabLinkCount++;
+        } else if (ref.type === 'owner') await addOwner(ref.owner, cohort);
         else skippedLinkCount++;
       } catch (error) {
         throw new RefreshError(`Catalog record #${index + 1}: ${failureReason(error)}`);
@@ -157,9 +190,11 @@ export async function buildRepoGroupsFromProjects(
       ...REQUIRED_OWNERS.filter((owner) => !ownerCache.has(owner.toLowerCase())),
     ];
     if (missing.length)
-      throw new RefreshError(`Default catalog missing GitHub targets for ${missing.join(', ')}`);
+      throw new RefreshError(
+        `Default catalog missing repository targets for ${missing.join(', ')}`,
+      );
   }
-  if (!groups.size) throw new RefreshError('Catalog contains no GitHub projects');
+  if (!groups.size) throw new RefreshError('Catalog contains no repository projects');
   for (const owner of options.additionalOwners ?? []) {
     seenGroups.add(owner);
     await addOwner(owner, owner);
@@ -181,14 +216,21 @@ export async function buildRepoGroupsFromProjects(
     groups: sortedGroups,
     emptyGroups: [...seenGroups].filter((group) => !sortedGroups[group]).sort(compareIds),
     skippedLinkCount,
+    gitlabLinkCount,
     source: options.source ?? 'inline',
     projectCount: projects.length,
     ownerCount: ownerCache.size,
   };
 }
 
-async function readProjectsSource(source: string, signal: AbortSignal): Promise<string> {
+async function readProjectsSource(
+  source: string,
+  signal: AbortSignal,
+  takeRequest?: () => void,
+): Promise<string> {
   if (/^https?:\/\//i.test(source)) {
+    signal.throwIfAborted();
+    takeRequest?.();
     const res = await fetch(source, { redirect: 'error', signal });
     if (!res.ok) throw new RefreshError(`Catalog HTTP ${res.status}`);
     return await res.text();
@@ -199,6 +241,7 @@ async function readProjectsSource(source: string, signal: AbortSignal): Promise<
 export async function loadShowcaseProjects(
   source?: string,
   run?: AbortSignal,
+  takeRequest?: () => void,
 ): Promise<{
   source: string;
   projects: ShowcaseProject[];
@@ -212,7 +255,7 @@ export async function loadShowcaseProjects(
         : 'local';
   const signal = requestSignal(run);
   try {
-    const raw = await readProjectsSource(resolvedSource, signal);
+    const raw = await readProjectsSource(resolvedSource, signal, takeRequest);
     const result = ShowcaseProjectsSchema.safeParse(JSON.parse(raw));
     if (!result.success) {
       const index = result.error.issues[0].path[0];
@@ -231,10 +274,11 @@ export async function loadRepoConfig(
   options: LoadRepoConfigOptions = {},
 ): Promise<RepoGroupConfig> {
   const signal = options.signal ?? AbortSignal.timeout(10 * 60_000);
-  const loaded = await loadShowcaseProjects(options.projectsSource, signal);
+  const takeRequest = options.takeRequest ?? requestBudget();
+  const loaded = await loadShowcaseProjects(options.projectsSource, signal, takeRequest);
   return await buildRepoGroupsFromProjects(
     loaded.projects,
-    options.listOwnerRepos ?? ((owner) => listPublicOwnerRepos(owner, { signal })),
+    options.listOwnerRepos ?? ((owner) => listPublicOwnerRepos(owner, { signal, takeRequest })),
     {
       additionalOwners: options.additionalOwners ?? ['soveng'],
       source: loaded.source,

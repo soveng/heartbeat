@@ -78,6 +78,8 @@ test('paging identity ignores selection order and preserves active empty group u
     filterKey({ ...base, actorSelection: new Set(['bob', 'alice']) }),
   );
   expect(filterKey({ ...base, matchingRepos: new Set() })).not.toBe(filterKey(base));
+  expect(filterKey(base, '2026-05-09')).not.toBe(filterKey(base, '2026-05-08'));
+  expect(filterKey(base, '2026-05-09')).not.toBe(filterKey(base));
 });
 
 test('uses the short ID and describes an unknown developer when activity has no title or actor', () => {
@@ -88,4 +90,16 @@ test('uses the short ID and describes an unknown developer when activity has no 
   expect(html).toContain('aria-label="commit: abc0123"');
   expect(html).toContain('>unknown</span>');
   expect(html).not.toContain('aria-label="Filter by developer ');
+});
+
+test('labels GitLab merge-request rows with their provider terminology', () => {
+  const event = {
+    ...eventAt(0),
+    type: 'pr_merged',
+    repo: 'gitlab.com/team/subgroup/repo',
+  } as const;
+  const html = renderToStaticMarkup(
+    React.createElement(Timeline, { events: [event], filterKey: '' }),
+  );
+  expect(html).toContain('aria-label="MR merged: event 0"');
 });
