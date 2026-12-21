@@ -1,4 +1,5 @@
-import { CurrentDatasetSchema, DatasetSchema, snapshotAge } from '../src/types';
+import { isDeepStrictEqual } from 'node:util';
+import { CurrentDatasetSchema, DatasetSchema, GITLAB_REPO_PREFIX, snapshotAge } from '../src/types';
 
 const strictHeaders = {
   'content-security-policy': "default-src 'self'",
@@ -52,14 +53,14 @@ async function read(url: URL, strict: boolean, ...types: string[]) {
   return { headers, bytes: Buffer.concat(chunks), url: new URL(response.url || url) };
 }
 
-async function readFeed(base: URL, strict: boolean, previous?: number) {
-  const { headers, bytes } = await read(
-    new URL('data/events.json', base),
-    strict,
-    'application/json',
-  );
+async function readFeedJson(url: URL, strict: boolean) {
+  const { headers, bytes } = await read(url, strict, 'application/json');
   revalidate(headers);
-  const json: unknown = JSON.parse(bytes.toString());
+  return JSON.parse(bytes.toString()) as unknown;
+}
+
+async function readFeed(base: URL, strict: boolean, previous?: number) {
+  const json = await readFeedJson(new URL('data/events-v2.json', base), strict);
   const parsed = CurrentDatasetSchema.safeParse(json);
   if (parsed.success) return parsed.data;
 
@@ -75,6 +76,28 @@ async function readFeed(base: URL, strict: boolean, previous?: number) {
     }
   }
   throw new Error('invalid dataset or incomplete coverage');
+}
+
+export async function checkCompatibilityFeed(
+  base: URL,
+  strict: boolean,
+  current: ReturnType<typeof CurrentDatasetSchema.parse>,
+) {
+  const json = await readFeedJson(new URL('data/events.json', base), strict);
+  const legacy = CurrentDatasetSchema.safeParse(json);
+  const isGitHub = (repo: string) => !repo.startsWith(GITLAB_REPO_PREFIX);
+  if (
+    !legacy.success ||
+    Date.parse(legacy.data.generatedAt) !== Date.parse(current.generatedAt) ||
+    legacy.data.windowDays !== current.windowDays ||
+    !isDeepStrictEqual(legacy.data.repos, current.repos.filter(isGitHub)) ||
+    !isDeepStrictEqual(
+      legacy.data.events,
+      current.events.filter((event) => isGitHub(event.repo)),
+    )
+  ) {
+    throw new Error('GitHub compatibility feed does not match current generation');
+  }
 }
 
 export async function checkFeed(
@@ -198,6 +221,7 @@ async function main() {
   const strict =
     args.includes('--strict-headers') || process.env.HOSTED_SMOKE_STRICT_HEADERS === '1';
   const data = await checkFeed(base, after, { strict });
+  await checkCompatibilityFeed(base, strict, data);
   console.log(
     `ok - ${after ? 'advanced' : 'fresh'} generation ${data.generatedAt}, ${data.events.length} events`,
   );

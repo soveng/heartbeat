@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { checkFeed, checkSite } from './hostedSmoke';
+import { CurrentDatasetSchema } from '../src/types';
+import { checkCompatibilityFeed, checkFeed, checkSite } from './hostedSmoke';
 
 afterEach(() => mock.restore());
 
@@ -63,7 +64,7 @@ describe('publication smoke', () => {
     request.mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed({ generatedAt: at(0) }));
     expect((await verify(quiet.generatedAt)).generatedAt).toBe(at(0));
     for (const [input, options] of request.mock.calls) {
-      expect(String(input)).toBe('https://example.test/dashboard/data/events.json');
+      expect(String(input)).toBe('https://example.test/dashboard/data/events-v2.json');
       expect(options?.redirect).toBe('manual');
       expect(options?.method ?? 'GET').toBe('GET');
     }
@@ -105,6 +106,40 @@ describe('publication smoke', () => {
     await expect(verify(at(-1))).rejects.toThrow('uncertain');
     expect(request).toHaveBeenCalledTimes(4);
   });
+});
+
+test('requires the compatibility feed to have the same GitHub rows and generation', async () => {
+  const hashpool = 'gitlab.com/vnprc/hashpool';
+  const current = CurrentDatasetSchema.parse({
+    ...quiet,
+    repos: [...quiet.repos, hashpool],
+    groups: { 'SEC-08': [...quiet.repos, hashpool] },
+    catalog: { ...quiet.catalog, groupCounts: { 'SEC-08': 2 } },
+    coverage: { ...quiet.coverage, requested: 2, successful: 2 },
+  });
+  const commit = {
+    repo: 'one/two',
+    type: 'commit',
+    id: 'one/two:commit:one',
+    timestamp: quiet.generatedAt,
+    url: 'https://github.com/one/two/commit/one',
+    title: 'Commit',
+    actor: 'Dev',
+    shortId: 'one',
+  };
+  const request = spyOn(network, 'fetch')
+    .mockResolvedValueOnce(feed())
+    .mockResolvedValueOnce(feed({ events: [commit] }))
+    .mockResolvedValueOnce(feed({ generatedAt: at(0) }));
+  await expect(checkCompatibilityFeed(base, true, current)).resolves.toBeUndefined();
+  for (let i = 0; i < 2; i++) {
+    await expect(checkCompatibilityFeed(base, true, current)).rejects.toThrow(
+      'GitHub compatibility feed does not match current generation',
+    );
+  }
+  for (const [url] of request.mock.calls) {
+    expect(String(url)).toBe('https://example.test/dashboard/data/events.json');
+  }
 });
 
 describe('site smoke', () => {
