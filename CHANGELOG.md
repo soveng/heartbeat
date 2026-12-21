@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Update Heartbeat coverage for SEC-06, SEC-07, and SEC-08 after the
+  2026-12-21 project catalog update added 24 cards. Heartbeat now discovers
+  209 unique GitHub repositories, up from 188.
+  [Project catalog revision](https://github.com/soveng/website/commit/d2748cbcc88c36870da75c8944179385be39836a)
 - Reuse timeline results when repo search edits match the same repos.
 - Document GitHub-only coverage. Hashpool remains in the project catalog.
   Its [GitLab activity](https://gitlab.com/vnprc/hashpool) is outside the feed's
