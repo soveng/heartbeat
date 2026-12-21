@@ -103,8 +103,8 @@ async function fixture(input: Parameters<typeof fetch>[0], init?: RequestInit) {
       { name: 'Hashpool', link: 'https://gitlab.com/' + hashpool, cohort: 'SEC-08' },
     ]);
   }
-  if (request.method === 'GET' && !hasCredentials && request.redirect === 'error') {
-    if (request.url === gitlabApi + encodeURIComponent(hashpool)) {
+  if (request.method === 'GET' && !hasCredentials) {
+    if (request.url === gitlabApi + encodeURIComponent(hashpool) && request.redirect === 'manual') {
       return reply('gitlab project', {
         id: 12345,
         path_with_namespace: hashpool,
@@ -112,7 +112,7 @@ async function fixture(input: Parameters<typeof fetch>[0], init?: RequestInit) {
         empty_repo: false,
       });
     }
-    if (request.url.startsWith(gitlabProject)) {
+    if (request.url.startsWith(gitlabProject) && request.redirect === 'error') {
       const response = gitlabActivity(request);
       if (response) return response;
     }
