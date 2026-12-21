@@ -129,6 +129,51 @@ describe('publication smoke', () => {
       base + 'data/events-v2.json',
     ]);
   });
+
+  test('waits through Pages HTML for missing v2 only when the mounted root and prior v1 match', async () => {
+    const oldPage = '<!doctype html><title>Previous deployment</title>';
+    const html = (body = oldPage) =>
+      new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const request = spyOn(network, 'fetch')
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(feed())
+      .mockResolvedValueOnce(feed({ generatedAt: at(0) }));
+    expect((await verify(quiet.generatedAt)).generatedAt).toBe(at(0));
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base.href,
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+    ]);
+
+    request.mockClear();
+    request
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(html('Different page'))
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(html())
+      .mockResolvedValueOnce(feed({ generatedAt: at(0) }))
+      .mockResolvedValueOnce(
+        new Response('{', { headers: { ...cache, 'content-type': 'application/json' } }),
+      )
+      .mockResolvedValueOnce(html());
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('differs from the mounted root');
+    await expect(verify(quiet.generatedAt)).rejects.toThrow(
+      'v1 did not verify the prior generation',
+    );
+    await expect(verify(quiet.generatedAt)).rejects.toThrow('publication uncertain');
+    await expect(verify()).rejects.toThrow('HTTP 200, text/html');
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      base + 'data/events-v2.json',
+      base.href,
+      base + 'data/events-v2.json',
+      base.href,
+      base + 'data/events.json',
+      base + 'data/events-v2.json',
+      base + 'data/events-v2.json',
+    ]);
+  });
 });
 
 test('requires the compatibility feed to have the same GitHub rows and generation', async () => {

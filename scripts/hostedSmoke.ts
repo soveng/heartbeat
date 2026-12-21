@@ -62,7 +62,7 @@ async function read(url: URL, strict: boolean, ...types: string[]) {
     await reader.cancel();
   }
   if (!size) throw new Error(`${url.pathname} is empty`);
-  return { headers, bytes: Buffer.concat(chunks), url: new URL(response.url || url) };
+  return { headers, bytes: Buffer.concat(chunks), type, url: new URL(response.url || url) };
 }
 
 async function readFeedJson(url: URL, strict: boolean) {
@@ -72,13 +72,21 @@ async function readFeedJson(url: URL, strict: boolean) {
 }
 
 async function readFeed(base: URL, strict: boolean, previous?: number) {
-  let json: unknown;
-  try {
-    json = await readFeedJson(new URL('data/events-v2.json', base), strict);
-  } catch (error) {
-    // During the first rollout, v1 can prove the old deployment still serves the prior generation.
-    if (!(error instanceof UnexpectedResponse) || error.status !== 404 || previous === undefined)
+  const url = new URL('data/events-v2.json', base);
+  const types = previous === undefined ? ['application/json'] : ['application/json', 'text/html'];
+  const response = await read(url, strict, ...types).catch((error: unknown) => {
+    if (previous === undefined || !(error instanceof UnexpectedResponse) || error.status !== 404)
       throw error;
+    return error;
+  });
+  if (response instanceof UnexpectedResponse || response.type === 'text/html') {
+    if (!(response instanceof UnexpectedResponse)) {
+      const root = await read(base, strict, 'text/html');
+      if (!response.bytes.equals(root.bytes)) {
+        throw new Error(`${url.pathname} returned HTML that differs from the mounted root`);
+      }
+    }
+    // Pages can return the root HTML for a missing asset. Confirm the old v1 generation before waiting.
     const legacy = DatasetSchema.safeParse(
       await readFeedJson(new URL('data/events.json', base), strict),
     );
@@ -89,8 +97,11 @@ async function readFeed(base: URL, strict: boolean, previous?: number) {
     ) {
       return null;
     }
-    throw error;
+    if (response instanceof UnexpectedResponse) throw response;
+    throw new Error(`${url.pathname} returned HTML and v1 did not verify the prior generation`);
   }
+  revalidate(response.headers);
+  const json: unknown = JSON.parse(response.bytes.toString());
   const parsed = CurrentDatasetSchema.safeParse(json);
   if (parsed.success) return parsed.data;
   throw new Error('invalid dataset or incomplete coverage');
