@@ -5,6 +5,20 @@
 [Local re-audit follow-up](#local-re-audit-follow-up--2026-12-21) records the
 latest checks. Findings below describe the original audit.
 
+## Release prep · 2026-12-21
+
+Production still serves the July 31 snapshot. In a fresh live run, collection
+succeeded for 188 of 189 targets. GitHub returned `NOT_FOUND` for the old
+`vnprc/hashpool` target, so the refresh stopped. The owner approved a catalog
+source correction and a GitHub-only release. The project now points readers to
+[Hashpool on GitLab](https://gitlab.com/vnprc/hashpool) from its
+[mining epochs article](https://hashpool.dev/articles/mining-epochs/). Hashpool
+stays in the catalog. GitLab activity falls outside the feed. Publication still
+needs a fresh build from the corrected catalog and verification of the served
+snapshot.
+
+## Original audit
+
 **Restore trustworthy updates first.** [Production feed](https://heartbeat.sovereignengineering.io/data/events.json) stopped July 31. Every event now falls outside the advertised 90-day window. Keep static delivery, compact git log and shareable filters. No evidence yet for a rewrite.
 
 **Release blocker** · Two quiet repos and two missing repos produced identical JSON. Reject zero successful lookups before writing. Allow verified zero activity. [Controlled challenges](#controlled-challenges) show why.

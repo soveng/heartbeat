@@ -17,6 +17,9 @@ show a stale label and remain readable. Expand the coverage note to see the
 sampling limits. Legacy snapshots without coverage remain readable and show
 unknown coverage. Snapshots with coverage must pass current data checks.
 
+Heartbeat collects GitHub activity only. Hashpool remains in the project
+catalog. Follow its activity on [GitLab](https://gitlab.com/vnprc/hashpool).
+
 The browser allows 30 seconds for the response headers and body. Retry keeps
 your filters. A failed or interrupted read shows a load error. A complete
 response with invalid JSON or data shows an unreadable-data error.

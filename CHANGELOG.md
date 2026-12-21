@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Reuse timeline results when repo search edits match the same repos.
+- Document GitHub-only coverage. Hashpool remains in the project catalog.
+  Its [GitLab activity](https://gitlab.com/vnprc/hashpool) is outside the feed's
+  coverage.
 
 ### Fixed
 
