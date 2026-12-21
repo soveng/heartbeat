@@ -37,7 +37,7 @@ function event(repo: string, number: number, type: Event['type'] = 'commit'): Ev
 test('exports all filtered rows in timeline order, including rows beyond one page', () => {
   const matches = Array.from({ length: 501 }, (_, index) => event(github, 100 + index));
   const otherProvider = event(gitlab, 1);
-  const data: Dataset = {
+  const data = {
     generatedAt: '2026-12-20T05:00:00Z',
     windowDays: 90,
     repos: [github, gitlab, 'org/quiet'],
@@ -69,7 +69,7 @@ test('exports all filtered rows in timeline order, including rows beyond one pag
       event(github, 701, 'issue_opened'),
       { ...event(github, 702), timestamp: '2026-12-19T00:00:00Z' },
     ],
-  };
+  } satisfies Dataset;
   const filters = {
     ...parseUrlFilters(
       '?groups=core,community&repos=old%2Fproject&types=commit&devs-v1=%C3%81lex%2C+%E5%B1%B1%E7%94%B0&q=NEW&outside=private',
