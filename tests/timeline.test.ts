@@ -91,3 +91,15 @@ test('uses the short ID and describes an unknown developer when activity has no 
   expect(html).toContain('>unknown</span>');
   expect(html).not.toContain('aria-label="Filter by developer ');
 });
+
+test('labels GitLab merge-request rows with their provider terminology', () => {
+  const event = {
+    ...eventAt(0),
+    type: 'pr_merged',
+    repo: 'gitlab.com/team/subgroup/repo',
+  } as const;
+  const html = renderToStaticMarkup(
+    React.createElement(Timeline, { events: [event], filterKey: '' }),
+  );
+  expect(html).toContain('aria-label="MR merged: event 0"');
+});

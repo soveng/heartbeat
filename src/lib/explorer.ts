@@ -1,4 +1,4 @@
-import type { Dataset, Event } from '../types';
+import { GITLAB_REPO_PREFIX, type Dataset, type Event } from '../types';
 import { utcTimestamp } from './timelinePage';
 
 const DAY_MS = 86_400_000;
@@ -70,7 +70,7 @@ type ActorActivity = { source: ActivitySource; actor: string; count: number };
 export function countActorActivity(events: Event[]): ActorActivity[] {
   const counts = new Map<string, ActorActivity>();
   for (const event of events) {
-    const source = event.repo.startsWith('gitlab.com/') ? 'GitLab' : 'GitHub';
+    const source = event.repo.startsWith(GITLAB_REPO_PREFIX) ? 'GitLab' : 'GitHub';
     const key = `${source}:${event.actor}`;
     const activity = counts.get(key);
     if (activity) activity.count++;

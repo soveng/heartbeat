@@ -1,20 +1,29 @@
 import { REQUEST_LIMITS, type Dataset, type snapshotAge } from '../types';
+import type { RequestLabel } from '../eventTypes';
 
 export function SnapshotInfo({
   data,
   freshness,
+  requestLabel,
 }: {
   data: Dataset;
   freshness: ReturnType<typeof snapshotAge> | null;
+  requestLabel: RequestLabel;
 }) {
   const generatedLabel =
     new Date(data.generatedAt).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const coverage = data.coverage;
   const capped = coverage?.capped;
+  const requests = {
+    PR: 'pull requests',
+    MR: 'merge requests',
+    'PR/MR': 'pull or merge requests',
+  }[requestLabel];
+  const sources = { PR: 'GitHub', MR: 'GitLab', 'PR/MR': 'GitHub and GitLab' }[requestLabel];
   const limits: [string, number][] = capped
     ? [
         ['commits', capped.commits],
-        ['pull requests', capped.pullRequests],
+        [requests, capped.pullRequests],
         ['issues', capped.issues],
         ['releases', capped.releases],
       ]
@@ -38,12 +47,13 @@ export function SnapshotInfo({
         </summary>
         <div className="space-y-1 pt-1">
           <p>
-            {data.windowDays}-day window across {data.repos.length.toLocaleString()} {repoLabel}.
+            {data.windowDays}-day window across {data.repos.length.toLocaleString()} {repoLabel} on{' '}
+            {sources}.
           </p>
           {coverage ? (
             <p>
               Each repo request checks up to {REQUEST_LIMITS.commits} commits, {REQUEST_LIMITS.prs}{' '}
-              pull requests, {REQUEST_LIMITS.issues} issues and {REQUEST_LIMITS.releases} releases.
+              {requests}, {REQUEST_LIMITS.issues} issues and {REQUEST_LIMITS.releases} releases.
               {data.aliases &&
                 Object.keys(data.aliases).length > 0 &&
                 ' The feed combines activity from requests for the same repo.'}
@@ -60,7 +70,7 @@ export function SnapshotInfo({
               .
             </p>
           )}
-          <p>Closed pull requests and issues name the author.</p>
+          <p>Closed issues and closed {requests} name the item author.</p>
         </div>
       </details>
     </div>
